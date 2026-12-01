@@ -8,7 +8,8 @@ already above what is in App Review.
 Read this page first. It covers everything since the 13 Nov handoff and is the single list
 of what you need to do. Earlier detail stays in
 [AJAY-HANDOFF-2026-11-13.md](AJAY-HANDOFF-2026-11-13.md) (§4–§4c are the server contracts)
-and [V2-FEATURES.md](V2-FEATURES.md).
+and [V2-FEATURES.md](V2-FEATURES.md). What the live App Store apps are missing compared
+with staging: [LIVE-VS-STAGING-2026-11-27.md](LIVE-VS-STAGING-2026-11-27.md).
 
 ---
 
