@@ -1108,6 +1108,7 @@ class CaptainStore extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> liveOrders = {};
   List<Job> liveOffers = [];
   final _offerFeed = CaptainOfferFeed();
+  Timer? _nextOfferExpiry;
   bool _inboxLoaded=false;
   final Map<String, DateTime> offerExpiry = {};
   final Map<String, String> offerOutcomes = {};
@@ -1228,6 +1229,7 @@ class CaptainStore extends ChangeNotifier {
   }
 
   void _clearPrivateAccountData() {
+    _nextOfferExpiry?.cancel();
     name='';phone='';upi='';pendingPhone='';pendingUPI='';rating=0;
     registered=false;signedUp=false;exploring=false;online=false;onlineAfterSignUp=false;
     profilePhoto=null;_profilePhotoPath=null;liveCaptain={};kycUploaded={};kycStatus='notSubmitted';
@@ -1406,7 +1408,12 @@ class CaptainStore extends ChangeNotifier {
     }
     changed();
   }
+  void refreshOpenOffers() {
+    if (isLive && online && liveUid.isNotEmpty) unawaited(_presence.refresh());
+  }
+
   void _applyLiveOffers(){
+      _nextOfferExpiry?.cancel();
       offerExpiry.clear();
       offerOutcomes.clear();
       liveOffers=[for(final data in _offerFeed.pending(DateTime.now()))_offerJob(data)];
@@ -1417,6 +1424,10 @@ class CaptainStore extends ChangeNotifier {
         offerOutcomes[data['orderId'] as String] = status=='withdrawn'
             ? (data['closedReason']=='assigned'?'taken':data['closedReason']=='cancelled'?'cancelled':'unavailable')
             : status=='accepted'?'accepted':status=='rejected'?'rejected':'pending';
+      }
+      if (liveOffers.isNotEmpty) {
+        final next = liveOffers.map((j) => offerExpiry[j.id]!).reduce((a,b) => a.isBefore(b) ? a : b);
+        _nextOfferExpiry = Timer(next.difference(DateTime.now()), _applyLiveOffers);
       }
       changed();
       onOffersChanged?.call();
@@ -1696,6 +1707,7 @@ class CaptainStore extends ChangeNotifier {
     _recovery?.dispose();
     _referrals?.dispose();
     _customerReferralPreview?.dispose();_presence.clear();_evidenceUploads.clear();
+    _nextOfferExpiry?.cancel();
     _heartbeat?.cancel();
     _locationTimer?.cancel();
     _preferenceSave?.cancel();

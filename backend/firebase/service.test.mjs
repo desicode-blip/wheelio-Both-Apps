@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {initializeTestEnvironment} from '@firebase/rules-unit-testing';
+import {collection,query,where,onSnapshot} from 'firebase/firestore';
 import {before,beforeEach,after,test} from 'node:test';
 import {initializeApp,deleteApp} from './functions/node_modules/firebase-admin/lib/esm/app/index.js';
 import {getFirestore,Timestamp} from './functions/node_modules/firebase-admin/lib/esm/firestore/index.js';
@@ -89,6 +91,89 @@ test('Captain area capture reaches both covering online Captains atomically with
  const offers=await db.collection('jobOffers').where('orderId','==',b.bookingId).get();assert.equal(offers.size,2);
  const results=await Promise.allSettled(['captain1','captain2'].map(uid=>service.claim(auth(uid),{orderId:b.bookingId})));
  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+});
+
+test('both signed-in Captain offer listeners receive capture and the losing listener sees withdrawal',async t=>{
+  const env=await initializeTestEnvironment({projectId:'demo-wheelio'});
+  t.after(()=>env.cleanup());
+  const center=await areaSetup();
+  const observe=(uid,status)=>new Promise((resolve,reject)=>{
+    const client=env.authenticatedContext(uid).firestore();
+    const feed=query(collection(client,'jobOffers'),where('captainId','==',uid));
+    const stop=onSnapshot(feed,snap=>{
+      const offer=snap.docs.map(d=>d.data()).find(o=>o.status===status);
+      if(offer&&!snap.metadata.fromCache){clearTimeout(timer);stop();resolve(offer);}
+    },error=>{clearTimeout(timer);reject(error);});
+    const timer=setTimeout(()=>{stop();reject(Error('No '+status+' snapshot for '+uid));},15000);
+    t.after(()=>{clearTimeout(timer);stop();});
+  });
+  const delivered=Promise.all(['captain1','captain2'].map(uid=>observe(uid,'pending')));
+  const [offers,booking]=await Promise.all([delivered,(async()=>payArea('customer',await areaInput('customer','stream-capture',center)))()]);
+  assert.ok(offers.every(o=>o.orderId===booking.bookingId));
+  const [closed]=await Promise.all([observe('captain2','withdrawn'),service.claim(auth('captain1'),{orderId:booking.bookingId})]);
+  assert.equal(closed.closedReason,'assigned');
+});
+
+test('coverage redelivery preserves pending, rejected and claimed offers across offline and area edits',async()=>{
+  const center=await areaSetup();
+  const {bookingId}=await payArea('customer',await areaInput('customer','coverage-redelivery',center));
+  const offers=db.collection('jobOffers').where('orderId','==',bookingId);
+  const captainOffer=async uid=>(await offers.where('captainId','==',uid).get()).docs[0]?.data();
+  const initial=await captainOffer('captain1');
+  clock+=5000;
+  await service.refreshCaptainOffers('captain1');
+  assert.equal((await captainOffer('captain1')).expiresAt.toMillis(),initial.expiresAt.toMillis());
+  await service.reject(auth('captain2'),{orderId:bookingId});
+  await db.doc('captains/captain1').update({online:false});
+  await service.refreshCaptainOffers('captain1');
+  assert.equal(await captainOffer('captain1'),undefined);
+  await service.captainOnline(auth('captain1'),{online:true});
+  assert.equal((await captainOffer('captain1')).status,'pending');
+  assert.equal((await captainOffer('captain2')).status,'rejected');
+  await Promise.all([service.claim(auth('captain1'),{orderId:bookingId}),service.refreshCaptainOffers('captain1')]);
+  await service.refreshCaptainOffers('captain1');
+  assert.equal((await captainOffer('captain1')).status,'accepted');
+  assert.equal((await db.doc('orders/'+bookingId).get()).data().captainId,'captain1');
+});
+
+test('offline coverage can reserve future work but cannot sell an already-started window',async()=>{
+  const position=await areaSetup(), data=await areaInput('customer','offline-now',position);
+  await Promise.all(['captain1','captain2'].map(id=>db.doc('captains/'+id).update({online:false})));
+  const availability=()=>service.availability(customer,{societyId:data.societyId,day:data.day,position});
+  assert.equal((await availability()).slots.find(s=>s.startHour===8).available,true);
+  clock=Date.parse('2026-11-01T08:00:00+05:30');
+  assert.equal((await availability()).slots.find(s=>s.startHour===8).available,false);
+  await assert.rejects(service.createBooking(customer,data),{code:'resource-exhausted'});
+  await service.captainOnline(auth('captain1'),{online:true});
+  assert.equal((await availability()).slots.find(s=>s.startHour===8).available,true);
+});
+
+test('a Captain at their daily limit cannot create phantom coverage or receive another offer',async()=>{
+  const center=await areaSetup();
+  await db.doc('captains/captain1').update({jobLimit:1});
+  await db.doc('orders/completed').set({day:input().day,captainId:'captain1',status:'approved',paymentMode:'test'});
+  const b=await payArea('customer',await areaInput('customer','daily-limit-offer',center));
+  const offers=await db.collection('jobOffers').where('orderId','==',b.bookingId).get();
+  assert.deepEqual(offers.docs.map(d=>d.data().captainId),['captain2']);
+  await db.doc('captains/captain2').update({approved:false});
+  const order=(await db.doc('orders/'+b.bookingId).get()).data();
+  const slots=await service.availability(customer,{societyId:order.societyId,position:center,day:order.day});
+  assert.ok(slots.slots.length);
+  assert.equal(slots.slots.some(s=>s.available),false);
+});
+
+test('going online discovers the covered booking beyond unrelated searching orders',async()=>{
+  const center=await areaSetup();
+  await db.doc('captains/captain1').update({online:false});
+  const {bookingId}=await payArea('customer',await areaInput('customer','online-backlog',center));
+  const batch=db.batch();
+  for(let i=0;i<110;i++)batch.set(db.doc('orders/0-backlog-'+i),{
+    status:'searching',coveragePolicy:'captainAreaV1',coverageLocation:{latitude:0,longitude:0},
+  });
+  await batch.commit();
+  await service.captainOnline(auth('captain1'),{online:true});
+  const offers=await db.collection('jobOffers').where('captainId','==','captain1').get();
+  assert.deepEqual(offers.docs.map(d=>d.data().orderId),[bookingId]);
 });
 
 test('explicit wallet payment cannot become a partial gateway charge or debit insufficient credit',async()=>{

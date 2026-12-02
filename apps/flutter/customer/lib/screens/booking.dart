@@ -2250,7 +2250,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
         if (!context.mounted) return;
         await showWAlert(context,
           title: 'Book as a test?',
-          message: '${store.purchase.monthly ? 'Monthly plans' : 'Premium washes'} aren’t sold yet, so no payment is taken. A nearby Captain gets the request as usual. If the test server isn’t on yet, you’ll see a preview on this phone only.',
+          message: '${store.purchase.monthly ? 'Monthly plans' : 'Premium washes'} aren’t sold yet, so no payment is taken. Eligible online Captains can see the request once the server confirms it.',
           actions: [const AlertAction('Not now', cancel: true), AlertAction('Book test', onTap: () => go = true)]);
         if (!mounted || !go) return;
         if (!router.isAt(N.paying)) router.push(const R(N.paying));

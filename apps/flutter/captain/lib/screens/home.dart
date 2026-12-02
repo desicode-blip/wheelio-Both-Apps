@@ -115,7 +115,7 @@ class _CaptainHomeState extends State<CaptainHome> {
       _rung.addAll(fresh.map(ringKey));
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || router.path.isNotEmpty || router.tab != 0) return;
-        router.push(const R(N.jobAlert));
+        store.showLiveOffer(router);
       });
       return;
     }

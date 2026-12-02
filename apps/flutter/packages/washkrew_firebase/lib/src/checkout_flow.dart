@@ -35,7 +35,7 @@ class CheckoutFlow {
       // A zero-cash checkout settles wallet/free-wash payment immediately. It
       // must wait for evidence; preparing a paid Razorpay order does not settle.
       deferPreparation =
-          created['amount'] is! int || (created['amount'] as int) <= 0;
+          booking['testBooking'] == true || created['amount'] is! int || (created['amount'] as int) <= 0;
       // Retrying a callback after capture must not try to rewrite locked photos.
       if (created['status'] != 'pendingPayment') pendingUploads = const [];
     }

@@ -139,6 +139,21 @@ extension MonthlyJobsStore on CaptainStore {
     ];
   }
 
+  /// Use the same destination on Home, on resume and after a renewed offer.
+  void showLiveOffer(WRouterC router) {
+    if (!isLive || !online || !Device.appIsActive) return;
+    if (router.path.isNotEmpty && !router.isAt(N.jobMissed)) return;
+    final monthly = monthlyOffers.where((o) => !declinedMonthly.contains(o.id)).firstOrNull;
+    if (monthly == null && oneTimeOffers.isEmpty) return;
+    if (monthly != null) openMonthlyId = monthly.id;
+    final alert = R(monthly == null ? N.jobAlert : N.monthlyAlert);
+    if (router.isAt(N.jobMissed)) {
+      router.swapTop(alert);
+    } else {
+      router.push(alert);
+    }
+  }
+
   /// Accept a monthly job: it joins My recurring assignments, and (sample) its visits for
   /// the coming week join the plan, today's on Home. Live visits come from the server.
   void acceptAssignment(MonthlyOffer o) {
@@ -300,7 +315,7 @@ class _MonthlyJobAlertScreenState extends State<MonthlyJobAlertScreen> {
                   kind: ButtonKind.success,
                   size: ButtonSize.captain,
                   loading: busy,
-                  enabled: !busy && (left == null || left > 0),
+                  enabled: !busy && (left == null || left > 0) && (!store.isLive || store.monthlyOffers.any((item) => item.id == o.id)),
                   onTap: _accept,
                 ),
               ),
@@ -459,6 +474,14 @@ class OpenJobsScreen extends StatefulWidget {
 
 class _OpenJobsScreenState extends State<OpenJobsScreen> {
   String? claiming;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.store.refreshOpenOffers();
+    });
+  }
 
   Future<void> _take(Job j) async {
     final store = context.store, router = context.router;

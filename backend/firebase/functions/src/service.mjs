@@ -24,7 +24,7 @@ import { walletPrice, cancellationPolicy, cancellationBenefit, requiresCancellat
 import {searchPlaces,selectPlace} from './place-search.mjs';
 import {bookingCareFields,offerCareFields,identifyVehicle,washTier,DEFAULT_WASH_PRICES} from './vehicle-care.mjs';
 import {monthlyPlan,planVisitOrders} from './monthly-plan.mjs';
-import {areaPolicy,hasArea,covers,resolveLocation,saveLocation,nearbyCaptains,saveCaptainArea,areaCapacity,areaLock,touchAreaLock,signal} from './captain-area.mjs';
+import {areaPolicy,hasArea,covers,resolveLocation,saveLocation,nearbyCaptains,saveCaptainArea,areaCapacity,areaLock,touchAreaLock,signal,dailyJobCounts,hasDailyCapacity} from './captain-area.mjs';
 import {createWalletTopup,captureWalletTopup,checkWalletTopup} from './wallet-topup.mjs';
 
 export class ServiceError extends Error {
@@ -396,7 +396,7 @@ export class WashKrewService {
         if (latest.customerId !== uid || latest.status !== 'pendingPayment' || (!test && (latest.pricePaise !== 0 || (!latest.walletReserved&&!(latest.couponReservedPaise>0)))) || dateMillis(latest.paymentExpiresAt)<=this.now()) fail('failed-precondition','Review or reopen this booking.');
         return this.settleBooking(tx,ref,latest,cfg.data(),null,test?'test':latest.couponReservedPaise>0?'coupon':'wallet');
       });
-      if(!settled)fail('resource-exhausted','That time is no longer available. Your coupon is available for another booking.');
+      if(!settled)fail('resource-exhausted',order.testBooking?'That test slot is no longer available. Choose another time.':'That time is no longer available. Your coupon is available for another booking.');
       return {bookingId,paid:true};
     }
     if(order.paymentMode==='live'&&(order.paymentMerchant??'trustkeyper')!=='washkrew')fail('failed-precondition','New checkout on the historical shared live merchant is disabled. Contact support.');
@@ -524,9 +524,9 @@ export class WashKrewService {
     });
     const canReserve=!rejectionReason&&o.status==='pendingPayment'&&dateMillis(o.paymentExpiresAt)>this.now()&&cfg?.bookingsEnabled===true&&selected>=0;
     const coupon=await prepareCompleteCoupon(this,tx,ref.id,o,{captured:!rejectionReason&&(source!=='coupon'||canReserve)});
-    if(source==='coupon'&&!canReserve){
+    if((source==='coupon'||source==='test')&&!canReserve){
       coupon?.write();
-      tx.update(ref,{status:'cancelled',cancellationReason:'slotUnavailable',couponReleased:true,updatedAt:stamp()});
+      tx.update(ref,{status:'cancelled',cancellationReason:'slotUnavailable',...(source==='coupon'?{couponReleased:true}:{}),updatedAt:stamp()});
       if(customerState.data()?.pendingBookingId===ref.id)tx.set(customerState.ref,{pendingBookingId:null},{merge:true});
       this.event(tx,ref,'checkoutCancelled',{reason:'slotUnavailable'});
       return false;
@@ -542,8 +542,9 @@ export class WashKrewService {
     // 13 Nov: a plan's first visit keeps its share; later visits become their own paid orders.
     const plan=canReserve&&o.plan?planVisitOrders(this.db,ref.id,o,{paymentId,source,feePaise:source==='razorpay'?feePaise:0,now:this.now(),windowTimes,
       earningsFor:(v,fee)=>source==='test'?noPay(v):capturedEarnings(v,{source,gatewayFeePaise:fee})}):null;
+    const receivedPaise=source==='test'?0:o.pricePaise;
     if(plan)o={...o,...plan.firstFields};
-    const offerWrites=canReserve?await this.prepareOffers(tx,ref.id,{...o,...selection,slotStart:Timestamp.fromMillis(windowTimes(o.day,selection).start),slotEnd:Timestamp.fromMillis(windowTimes(o.day,selection).end)},cfg):[];
+    const writeOffers=canReserve?await this.prepareOffers(tx,ref.id,{...o,...selection,slotStart:Timestamp.fromMillis(windowTimes(o.day,selection).start),slotEnd:Timestamp.fromMillis(windowTimes(o.day,selection).end)},cfg):null;
     const refundRequest=!canReserve&&(benefit?.kind==='couponRequest'||cfg?.paymentBalanceMode==='refundCouponsV1'&&benefit?.kind==='credit')?
       await prepareRefundRequest(this,tx,ref.id,{...o,paymentStatus:'captured'},benefit,{serviceFailure:true,reason:'serviceUnavailable'}):null;
     touchAreaLock(tx,lock);
@@ -553,7 +554,7 @@ export class WashKrewService {
       status:canReserve?'searching':'cancelled',capacityReserved:canReserve,
       ...(canReserve?{...(areaChoices?{capacityCaptainId:areaChoices[selected]}:{}),...selection,slotKey:slots[selected].id,slotStart:Timestamp.fromMillis(windowTimes(o.day,selection).start),slotEnd:Timestamp.fromMillis(windowTimes(o.day,selection).end)}:
         {cancellationReason:rejectionReason??'slotUnavailable',refundStatus:cashRefund?'queued':'none',refundAmountPaise:cashRefund?o.pricePaise:0,...(benefit?{cancellationBenefit:benefit,cancellationFeePaise:0}:{}),walletReleased:!!o.walletReserved}),updatedAt:stamp()});
-    tx.set(this.db.doc(`payments/${ref.id}`),{customerId:o.customerId,paymentId:paymentId??null,source,amount:o.pricePaise,currency:'INR',status:'captured',updatedAt:stamp()});
+    tx.set(this.db.doc(`payments/${ref.id}`),{customerId:o.customerId,paymentId:paymentId??null,source,amount:receivedPaise,currency:'INR',status:'captured',updatedAt:stamp()});
     if(customerState.data()?.pendingBookingId===ref.id)tx.set(customerState.ref,{pendingBookingId:null},{merge:true});
     if(canReserve)tx.set(slots[selected].ref,{reserved:(slots[selected].data()?.reserved??0)+1},{merge:true});
     else {
@@ -562,7 +563,7 @@ export class WashKrewService {
     }
     refundRequest?.write();
     this.event(tx,ref,'paymentCaptured',{status:canReserve?'searching':'cancelled'});
-    for(const [offerRef,offer] of offerWrites)tx.set(offerRef,offer);
+    writeOffers?.();
     for(const [visitRef,visit] of plan?.later??[])tx.set(visitRef,visit);
     return true;
   }
@@ -580,20 +581,25 @@ export class WashKrewService {
   }
   async prepareOffers(tx,bookingId,o,cfg){
     const [captains,prior,bookings]=await Promise.all([
-      o.coveragePolicy==='captainAreaV1'?nearbyCaptains(this,o.coverageLocation,tx):tx.get(this.db.collection('captains').where('approved','==',true).where('online','==',true).where('societyIds','array-contains',o.societyId).limit(50)),
+      o.coveragePolicy==='captainAreaV1'?nearbyCaptains(this,o.coverageLocation,tx):tx.get(this.db.collection('captains').where('approved','==',true).where('online','==',true).where('societyIds','array-contains',o.societyId)),
       tx.get(this.db.collection('jobOffers').where('orderId','==',bookingId)),
       tx.get(this.db.collection('orders').where('day','==',o.day)),
     ]);
     const priorByCaptain=new Map(prior.docs.map(d=>[d.data().captainId,d.data()]));
     const seconds=Number.isInteger(cfg.offerTtlSeconds)&&cfg.offerTtlSeconds>=30?cfg.offerTtlSeconds:60;
-    return captains.docs.filter(d=>{
-      const c=d.data(),old=priorByCaptain.get(d.id);
+    const assigned=dailyJobCounts(bookings);
+    const eligible=captains.docs.filter(d=>{
+      const c=d.data();
       // Online is the Captain's availability choice. A paused mobile app cannot
       // maintain a 60-second Dart timer; it must still receive a coarse push.
       // Claim independently rechecks authenticated eligibility and capacity.
-      return canTakeJobs(c)&&c.online&&d.id!==o.customerId&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
-        !(old&&(['rejected','accepted','withdrawn'].includes(old.status)||dateMillis(old.expiresAt)>this.now()))&&
+      return canTakeJobs(c)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&c.online&&d.id!==o.customerId&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
         !bookings.docs.some(b=>b.id!==bookingId&&b.data().capacityReserved&&!['cancelled','approved'].includes(b.data().status)&&(b.data().captainId??b.data().capacityCaptainId)===d.id&&b.data().paymentMode===o.paymentMode&&dateMillis(b.data().slotStart)<dateMillis(o.slotEnd)&&dateMillis(b.data().slotEnd)>dateMillis(o.slotStart));
+    });
+    const eligibleIds=new Set(eligible.map(d=>d.id));
+    const writes=eligible.filter(d=>{
+      const old=priorByCaptain.get(d.id);
+      return !old || (old.status==='pending' && dateMillis(old.expiresAt)<=this.now());
     }).map(d=>[this.db.doc(`jobOffers/${hash(`${bookingId}:${d.id}`)}`),{
       orderId:bookingId,captainId:d.id,societyId:o.societyId,societyName:o.societyName,area:o.area,
       vehicleKind:o.vehicleKind,vehicleName:o.vehicleName,washKind:o.washKind,captainPayPaise:o.captainPayPaise,
@@ -605,6 +611,12 @@ export class WashKrewService {
       ...(o.serviceLevel?{serviceLevel:o.serviceLevel,coverage:o.coverage}:{}),
       status:'pending',expiresAt:Timestamp.fromMillis(this.now()+seconds*1000),createdAt:Timestamp.fromMillis(this.now()),
     }]);
+    return ()=>{
+      for(const doc of prior.docs){
+        if(doc.data().status==='pending'&&!eligibleIds.has(doc.data().captainId))tx.delete(doc.ref);
+      }
+      for(const [ref,offer] of writes)tx.set(ref,offer);
+    };
   }
   async dispatch(bookingId) {
     const ref = this.db.doc(`orders/${id(bookingId)}`);
@@ -612,7 +624,8 @@ export class WashKrewService {
     await this.db.runTransaction(async tx=>{
       const [snapshot,config]=await Promise.all([tx.get(ref),tx.get(this.db.doc('config/operations'))]);
       const o=snapshot.data();if(!o||o.status!=='searching'||o.paymentStatus!=='captured'||dateMillis(o.slotEnd)<=this.now())return;
-      for(const [offerRef,offer] of await this.prepareOffers(tx,bookingId,o,config.data()))tx.set(offerRef,offer);
+      const writeOffers=await this.prepareOffers(tx,bookingId,o,config.data());
+      writeOffers();
     });
   }
   /**
@@ -643,12 +656,12 @@ export class WashKrewService {
       const w=windows[i],t=windowTimes(o.day,w);
       const lock=areaChoices?await areaLock(this,tx,areaChoices[i],o,w):null;
       const selected={...w,slotKey:slots[i].id,slotStart:Timestamp.fromMillis(t.start),slotEnd:Timestamp.fromMillis(t.end)};
-      const offers=await this.prepareOffers(tx,ref.id,{...o,...selected},cfg);
+      const writeOffers=await this.prepareOffers(tx,ref.id,{...o,...selected},cfg);
       touchAreaLock(tx,lock);
       tx.update(ref,{...selected,...(areaChoices?{capacityCaptainId:areaChoices[i]}:{}),status:'searching',capacityReserved:true,bookedAt:Timestamp.fromMillis(this.now()),updatedAt:stamp()});
       tx.set(slots[i].ref,{reserved:(slots[i].data()?.reserved??0)+1},{merge:true});
       this.event(tx,ref,'planVisitActivated',{status:'searching'});
-      for(const [offerRef,offer] of offers)tx.set(offerRef,offer);
+      writeOffers();
       return 'searching';
     });
     if(outcome==='expired'){
@@ -709,6 +722,23 @@ export class WashKrewService {
     });
     return {ok:true};
   }
+  async refreshCaptainOffers(uid) {
+    const [profile,pending]=await Promise.all([
+      this.db.doc(`captains/${uid}`).get(),
+      this.db.collection('jobOffers').where('captainId','==',uid).where('status','==','pending').get(),
+    ]);
+    const captain=profile.data(), ids=new Set(pending.docs.map(d=>d.data().orderId));
+    if(canTakeJobs(captain)&&captain.online){
+      const searching=this.db.collection('orders').where('status','==','searching').select('coveragePolicy','coverageLocation','societyId');
+      for await(const doc of searching.stream()){
+        const order=doc.data();
+        if(order.coveragePolicy==='captainAreaV1'?covers(captain,order.coverageLocation):captain.societyIds?.includes(order.societyId))ids.add(doc.id);
+      }
+    }
+    // A delayed trigger can run after a claim or after a newer area edit.
+    // dispatch re-reads current eligibility, pending offers and the order together.
+    for(const orderId of ids)await this.dispatch(orderId);
+  }
   async captainOnline(auth, data) {
     const uid = this.actor(auth);
     if (typeof data.online !== 'boolean') fail('invalid-argument', 'Choose online or offline.');
@@ -723,15 +753,7 @@ export class WashKrewService {
       tx.update(ref, { online: data.online, lastSeenAt: stamp(), updatedAt: stamp() });
       if(c.online!==data.online)signal(tx,this);
     });
-    if (data.online) {
-      const c = (await ref.get()).data();
-      const config=await this.config();
-      if(areaPolicy(config)){const jobs=await this.db.collection('orders').where('status','==','searching').limit(100).get();for(const j of jobs.docs)if(covers(c,j.data().coverageLocation))await this.dispatch(j.id);return {online:true};}
-      for (const societyId of c.societyIds) {
-        const jobs = await this.db.collection('orders').where('status','==','searching').where('societyId','==',societyId).limit(30).get();
-        for (const j of jobs.docs) await this.dispatch(j.id);
-      }
-    }
+    if (data.online) await this.refreshCaptainOffers(uid);
     return { online: data.online };
   }
   async captainPosition(auth,data){
@@ -804,7 +826,7 @@ export class WashKrewService {
       const assigned = await tx.get(this.db.collection('orders').where('captainId','==',uid).where('status','in',['onTheWay','washing','photosReady']));
       const cfg=(await tx.get(this.db.doc('config/operations'))).data();
       if(!areaFits(c,o,cfg?.societies))fail('failed-precondition','This job is outside your saved area preference.');
-      if(Number.isInteger(c.jobLimit)&&c.jobLimit>0){const today=await tx.get(this.db.collection('orders').where('captainId','==',uid).where('day','==',o.day));if(today.docs.filter(d=>d.data().status!=='cancelled').length>=c.jobLimit)fail('failed-precondition','Your configured daily job limit is reached.');}
+      if(Number.isInteger(c.jobLimit)&&c.jobLimit>0){const today=await tx.get(this.db.collection('orders').where('captainId','==',uid).where('day','==',o.day));if(!hasDailyCapacity(c,dailyJobCounts(today).get(uid)??0))fail('failed-precondition','Your configured daily job limit is reached.');}
       if (assigned.docs.some(d => dateMillis(d.data().slotStart)<dateMillis(o.slotEnd) && dateMillis(d.data().slotEnd)>dateMillis(o.slotStart)))
         fail('failed-precondition','You already have a job in this time window.');
       if (!f || f.status !== 'pending' || dateMillis(f.expiresAt) <= this.now()) fail('deadline-exceeded', 'This offer expired.');
@@ -1188,7 +1210,9 @@ export class WashKrewService {
       if(data.expectedVersion&&data.expectedVersion!==`${snapshot.updateTime.seconds}:${snapshot.updateTime.nanoseconds}`)fail('aborted','This report changed. Refresh and review the latest evidence.');
       if(o.status!=='disputed'||!['underReview','damagePriority'].includes(o.dispute.outcome))fail('failed-precondition','This report is already resolved.');
       const [captain,wallet,refund,cfg]=await Promise.all([tx.get(this.db.doc(`captains/${o.captainId}`)),tx.get(this.walletRef(o.customerId,o.paymentMode)),tx.get(this.db.doc(`refunds/${orderId}`)),tx.get(this.db.doc('config/operations'))]);
-      const benefit=outcome==='upheld'?serviceFailureBenefit(o):null;
+      if(o.testBooking&&bonus)fail('failed-precondition','Unpaid test washes cannot award compensation.');
+      const compensable=outcome==='upheld'&&!o.testBooking;
+      const benefit=compensable?serviceFailureBenefit(o):null;
       if(benefit&&refund.exists)fail('failed-precondition','A payment refund already exists. Review its status before returning wallet credit.');
       if(cfg.data()?.paymentBalanceMode==='refundCouponsV1'&&bonus>0)fail('failed-precondition','New refund decisions issue coupons, not free-wash balances.');
       const refundRequest=outcome==='upheld'&&(benefit?.kind==='couponRequest'||cfg.data()?.paymentBalanceMode==='refundCouponsV1'&&benefit?.kind==='credit')?
@@ -1196,7 +1220,7 @@ export class WashKrewService {
       const restore=outcome==='upheld'&&o.walletReserved&&!o.walletReleased;
       const free=(wallet.data()?.freeWashes??0)+(restore&&o.freeWashUsed?1:0)+bonus;
       const credit=(wallet.data()?.creditPaise??0)+(benefit?benefit.creditPaise??0:restore?o.creditUsedPaise??0:0);
-      tx.update(ref,{status:outcome==='upheld'?'disputeUpheld':outcome==='rejected'?'approved':'disputed',dispute:{...o.dispute,outcome,decisionNote:note,creditsAwarded:bonus,decidedAt:stamp()},...(outcome==='upheld'?{refundStatus:!benefit&&o.pricePaise>0?'queued':'none',refundAmountPaise:benefit?0:o.pricePaise,...(benefit?{cancellationBenefit:benefit,cancellationFeePaise:0}:{}),walletReleased:!!o.walletReserved}:{}),updatedAt:stamp()});
+      tx.update(ref,{status:outcome==='upheld'?'disputeUpheld':outcome==='rejected'?'approved':'disputed',dispute:{...o.dispute,outcome,decisionNote:note,creditsAwarded:bonus,decidedAt:stamp()},...(outcome==='upheld'?{refundStatus:compensable&&!benefit&&o.pricePaise>0?'queued':'none',refundAmountPaise:compensable&&!benefit?o.pricePaise:0,...(benefit?{cancellationBenefit:benefit,cancellationFeePaise:0}:{}),walletReleased:!!o.walletReserved}:{}),updatedAt:stamp()});
       tx.set(this.db.doc(`supportTickets/${orderId}`),{status:outcome==='damagePriority'?'open':'resolved',...(outcome!=='damagePriority'?{closedAt:Timestamp.fromMillis(this.now())}:{}),decision:outcome,decisionNote:note,updatedAt:stamp()},{merge:true});
       if(outcome!=='damagePriority'){
         tx.set(this.db.doc(`earnings/${orderId}`),{status:outcome==='upheld'?'voided':'approved',updatedAt:stamp()},{merge:true});
@@ -1205,7 +1229,7 @@ export class WashKrewService {
       if(outcome==='upheld'){
         if(!refundRequest&&(restore||bonus||benefit?.creditPaise)){legacyCustomer=o.customerId;legacyMode=o.paymentMode;}
         if(!refundRequest&&(restore||bonus||benefit?.creditPaise))tx.set(wallet.ref,{customerId:o.customerId,paymentMode:o.paymentMode,freeWashes:free,...changeCredits(wallet.data(),{now:this.now(),addPaise:credit-(wallet.data()?.creditPaise??0)}).state,updatedAt:stamp()},{merge:true});
-        if(!benefit&&o.pricePaise>0&&!refund.exists)tx.set(refund.ref,{bookingId:orderId,customerId:o.customerId,paymentId:o.razorpayPaymentId,amount:o.pricePaise,paymentMode:o.paymentMode,paymentMerchant:o.paymentMerchant??'trustkeyper',status:'queued',createdAt:stamp()});
+        if(compensable&&!benefit&&o.pricePaise>0&&!refund.exists)tx.set(refund.ref,{bookingId:orderId,customerId:o.customerId,paymentId:o.razorpayPaymentId,amount:o.pricePaise,paymentMode:o.paymentMode,paymentMerchant:o.paymentMerchant??'trustkeyper',status:'queued',createdAt:stamp()});
       }
       refundRequest?.write();
       this.event(tx,ref,'disputeReviewed',{outcome});

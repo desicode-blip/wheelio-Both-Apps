@@ -50,16 +50,28 @@ export async function saveCaptainArea(service,auth,data){
   return {ok:true,serviceArea:{center:saved.center,radiusKm:saved.radiusKm,label:saved.label,version:saved.version}};
 }
 export function signal(tx,service){tx.set(service.db.doc('availabilitySignals/current'),{revision:FieldValue.increment(1),updatedAt:FieldValue.serverTimestamp()},{merge:true});}
+// Use the same assigned-job count as claim(), including completed jobs for this day.
+export function dailyJobCounts(bookings){
+  const counts=new Map();
+  for(const doc of bookings.docs){
+    const order=doc.data();
+    if(order.captainId&&order.status!=='cancelled')counts.set(order.captainId,(counts.get(order.captainId)??0)+1);
+  }
+  return counts;
+}
+export const hasDailyCapacity=(captain,assigned)=>!Number.isInteger(captain.jobLimit)||captain.jobLimit<=0||assigned<captain.jobLimit;
 // A provisional Captain owns capacity across ALL addresses, not once per building.
 // Query + reservation happen in the payment transaction; concurrent captures retry.
 export async function areaCapacity(service,tx,order,windows){
   const [captains,bookings]=await Promise.all([nearbyCaptains(service,order.coverageLocation,tx),tx.get(service.db.collection('orders').where('day','==',order.day))]);
+  const assigned=dailyJobCounts(bookings);
   const busy=bookings.docs.filter(d=>d.id!==order.id).map(d=>d.data()).filter(o=>o.paymentMode===order.paymentMode&&o.capacityReserved&& !['cancelled','approved'].includes(o.status));
   return windows.map(w=>{
     const times=windowTimes(order.day,w);
     return captains.docs.find(d=>{
       const c=d.data();
-      return d.id!==order.customerId&&c.paymentMode===order.paymentMode&&!['blocked','refresher'].includes(c.workStatus)&&service.worksWindow(c,w,order.day,true)&&
+      // Future slots use the saved roster. An already-started window needs someone online.
+      return (times.start>service.now()||c.online===true)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&d.id!==order.customerId&&c.paymentMode===order.paymentMode&&!['blocked','refresher'].includes(c.workStatus)&&service.worksWindow(c,w,order.day,true)&&
         !busy.some(o=>(o.captainId??o.capacityCaptainId)===d.id&&o.slotStart?.toMillis()<times.end&&o.slotEnd?.toMillis()>times.start);
     })?.id??null;
   });

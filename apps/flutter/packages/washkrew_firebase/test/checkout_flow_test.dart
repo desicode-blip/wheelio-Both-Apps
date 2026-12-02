@@ -16,6 +16,27 @@ void main() {
     'razorpay_signature': 'signed',
   };
 
+  test('team test dispatch waits for photos even when the nominal price is positive', () async {
+    final calls = <String>[];
+    final photo = Completer<void>();
+    final flow = CheckoutFlow(
+      phone: '',
+      call: (name, data) async {
+        calls.add(name);
+        if (name == 'createBooking') return {'bookingId': id, 'status': 'pendingPayment', 'amount': 14900};
+        if (name == 'createCheckout') return {'bookingId': id, 'paid': true};
+        return captured;
+      },
+      open: (_, __) => throw StateError('Test bookings cannot charge a customer'),
+    );
+    final result = flow.run(booking: {'testBooking': true}, uploads: [(_) => photo.future]);
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, ['createBooking']);
+    photo.complete();
+    expect(await result, captured);
+    expect(calls, ['createBooking', 'createCheckout', 'checkPayment']);
+  });
+
   test(
     'no-attachment Pay opens checkout after one callable and verifies only after the SDK result',
     () async {

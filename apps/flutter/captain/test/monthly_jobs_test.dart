@@ -64,6 +64,20 @@ void main() {
     expect(weekdaysOf(s.monthlyOffers.first.assignment.dates), 'Mon, Wed, Fri');
   });
 
+  testWidgets('Home and the offer listener route the same monthly offer once', (t) async {
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final store = LiveOffers()..online = true
+      ..liveOffers = [_job('plan', extras: const JobExtras(planVisit: 1, planVisits: 5))];
+    final router = WRouterC();
+    store.showLiveOffer(router);
+    store.showLiveOffer(router);
+    expect(router.path, hasLength(1));
+    expect(router.isAt(N.monthlyAlert), isTrue);
+    expect(store.openMonthlyId, 'plan');
+    store.dispose();
+    router.dispose();
+  });
+
   Future<(CaptainStore, WRouterC)> pump(WidgetTester t, Widget home, {List<R> path = const []}) async {
     t.view.physicalSize = const Size(780, 1688);
     t.view.devicePixelRatio = 2;

@@ -130,6 +130,7 @@ test('team test bookings skip payment but reach Captains like real ones',async()
   const paid=await service.checkout(customer,b);
   assert.equal(paid.paid,true);assert.equal(counter,0); // no Razorpay order
   const o=(await db.doc('orders/'+b.bookingId).get()).data();
+  assert.equal((await db.doc('payments/'+b.bookingId).get()).data().amount,0);
   assert.equal(o.status,'searching');assert.equal(o.paymentSource,'test');assert.equal(o.captainPayPaise,0);assert.equal(o.serviceLevel,'premium');
   const offers=await db.collection('jobOffers').where('orderId','==',b.bookingId).get();
   assert.equal(offers.size,2);assert.equal(offers.docs[0].data().testBooking,true);
@@ -144,4 +145,14 @@ test('team test bookings skip payment but reach Captains like real ones',async()
   const visits=await db.collection('orders').where('planId','==',p.bookingId).get();
   assert.equal(visits.size,5);
   for(const v of visits.docs){assert.equal(v.data().captainPayPaise,0);assert.equal(v.data().testBooking,true);}
+});
+
+
+test('team checkout losing its slot never records a payment or creates compensation',async()=>{
+  await db.doc('privateConfig/testBookings').set({uids:['customer']});
+  const booking=await service.createBooking(customer,input('test-no-capacity',{testBooking:true}));
+  await db.doc('config/operations').update({bookingsEnabled:false});
+  await assert.rejects(service.checkout(customer,booking),{code:'resource-exhausted'});
+  assert.equal((await db.doc('orders/'+booking.bookingId).get()).data().status,'cancelled');
+  for(const name of ['payments','refunds','refundRequests','jobOffers'])assert.equal((await db.collection(name).get()).size,0);
 });

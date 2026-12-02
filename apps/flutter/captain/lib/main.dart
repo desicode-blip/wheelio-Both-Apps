@@ -40,15 +40,7 @@ class _CaptainAppState extends State<CaptainApp> with WidgetsBindingObserver {
     store.onOffersChanged=(){
       if(!mounted||!Device.appIsActive||!store.online||store.liveOffers.isEmpty)return;
       WidgetsBinding.instance.addPostFrameCallback((_){
-        if(mounted&&store.liveOffers.isNotEmpty){
-          // v2 (13 Nov): a monthly recurring job rings on its own gold screen.
-          final monthly=store.monthlyOffers.where((o)=>!store.declinedMonthly.contains(o.id)).firstOrNull;
-          final alert=monthly!=null?const R(N.monthlyAlert):store.oneTimeOffers.isNotEmpty?const R(N.jobAlert):null;
-          if(alert==null||router.isAt(N.monthlyAlert))return;
-          if(monthly!=null)store.openMonthlyId=monthly.id;
-          if(router.isAt(N.jobMissed)){router.swapTop(alert);}
-          else if(router.path.isEmpty){router.push(alert);}
-        }
+        if (mounted) store.showLiveOffer(router);
       });
     };
     store.refreshSystemPermission();

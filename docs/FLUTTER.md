@@ -106,3 +106,37 @@ remain to be observed and recorded. Never label source tests as device acceptanc
 ## 4 November policy release
 
 See [the current implementation and Mac acceptance guide](POLICY-RELEASE-2026-11-04.md). New bookings use 98/50/0 wallet credit, dated expiring credits, private human-reviewed website deletion requests and scheduled retention. No new service or fake approval/payment was introduced. Native layouts remain preserved; only the existing wallet card gains expiry text. Customer 1.0.4 (9), Captain 1.0.5 (10).
+
+## Customer booking and Captain delivery, 2 December 2026
+
+A live-connected Customer build now requires Firebase confirmation for team test
+bookings. A rejected checkout stays on the retry path. A selected photo must
+finish uploading before the test booking settles and offers go out.
+
+Opening **Find new jobs** on an online Captain refreshes eligible offers. Home
+and the realtime listener use the same one-time or monthly alert. A coverage
+change rechecks the current order and Captain in a transaction. A delayed event
+preserves a valid offer and an existing claim. For an already-started window,
+availability requires an eligible Captain online. Future windows use scheduled
+coverage. A Captain at the assigned-job limit for that day is excluded.
+
+For a two-phone retest:
+
+1. Use separate Customer and Captain logins. On the Captain phone, check approval,
+   set a work area covering the Customer's parking pin, set working hours covering
+   the whole window and go online.
+2. Make a server-backed booking on the Customer phone and record the booking
+   reference. An unpaid team test needs the Customer's Firebase UID enabled in
+   the private test-booking configuration. Use a test without real payment when
+   exercising only dispatch.
+3. Keep the Captain app open and check the alert and **Find new jobs**. If two
+   eligible Captains are available, both should receive the offer. One acceptance
+   should assign the wash and withdraw the competing offer.
+4. Follow the assigned wash through arrival, before photos, wash start, after
+   photos, Customer review and approval. Check the Customer sees photos ready
+   before approval, and the Captain sees the resulting earnings status. A team
+   test wash carries zero pay.
+
+Firebase emulator tests observe the offer with two authenticated Firestore
+listeners and cover simultaneous claims, expiry, the wash lifecycle and settlement.
+Phone notification delivery and a live payment require separate device acceptance.

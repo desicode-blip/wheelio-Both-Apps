@@ -344,7 +344,7 @@ class _PayingScreenState extends State<PayingScreen> {
     try {
       outcome = await store.createOrderAndPay();
     } catch (e) {
-      _failureMessage = backendError(e);
+      _failureMessage = e is TestBookingUnavailable ? 'Team test booking is unavailable on this server. No payment was taken. Return to review and try again.' : backendError(e);
       store.set(() => store.toast = _failureMessage);
       outcome = PaymentOutcome.failed;
     }

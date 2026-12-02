@@ -1,6 +1,6 @@
 import {maintainRetention} from './retention.mjs';
 import {requestDeletion} from './deletion-requests.mjs';
-import {areaPolicy,signal,covers,CaptainAreaError} from './captain-area.mjs';
+import {areaPolicy,signal,CaptainAreaError} from './captain-area.mjs';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
@@ -255,14 +255,11 @@ export const washkrewRazorpayLiveWebhook=paymentWebhook('live',washkrewWebhookSe
 
 export const captainCoverageChanged = onDocumentUpdated('captains/{captainId}',async event=>{
   const before=event.data.before.data(),after=event.data.after.data();
-  const keys=['approved','serviceArea','workingSlots','workingWindows','online','workStatus','paymentMode'];
+  const keys=['approved','serviceArea','workingSlots','workingWindows','online','workStatus','jobLimit','paymentMode'];
   if(keys.every(k=>JSON.stringify(before[k]??null)===JSON.stringify(after[k]??null)))return;
   const backend=service(),cfg=await backend.config();if(!areaPolicy(cfg))return;
   await db.runTransaction(async tx=>signal(tx,backend));
-  const offers=await db.collection('jobOffers').where('captainId','==',event.params.captainId).where('status','==','pending').get();
-  for(const offer of offers.docs)await offer.ref.delete();
-  const jobs=await db.collection('orders').where('status','==','searching').limit(100).get();
-  for(const job of jobs.docs)if(covers(after,job.data().coverageLocation))await backend.dispatch(job.id);
+  await backend.refreshCaptainOffers(event.params.captainId);
 });
 export const dispatchPaidBooking = onDocumentUpdated('orders/{orderId}', async event => {
   const before=event.data.before.data(),after=event.data.after.data();

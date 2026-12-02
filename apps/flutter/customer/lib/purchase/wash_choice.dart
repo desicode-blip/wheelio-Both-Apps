@@ -202,9 +202,7 @@ class PlanConfirmationStepScreen extends StatelessWidget {
     return PurchaseConfirmationScreen(
       selection: store.activePlan ?? store.purchase,
       paid: store.isLive,
-      testNote: !store.isLive || !store.lastCheckoutTest ? null : store.lastCheckoutLocal
-          ? 'Test plan · no payment taken. A preview on this phone only.'
-          : 'Test plan · no payment taken. Each visit is on Bookings.',
+      testNote: !store.isLive || !store.lastCheckoutTest ? null : 'Test plan · no payment taken. Each visit is on Bookings.',
       onHome: () {
         router.popToRoot();
         router.tab = 1;
