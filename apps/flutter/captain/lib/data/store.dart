@@ -1003,9 +1003,19 @@ class CaptainStore extends ChangeNotifier {
 
   // MARK: v2 SH-NOTIFY — ask once after install
   bool notifyAsked = false;
+  bool? _savedPushPreference;
+  Future<void>? _pendingAlertSync;
+  bool get alertsProfileReady => liveUid.isEmpty || _accountActive;
   Future<Permission> pushStatus() async => isLive && live!.supportsPush ? await live!.pushPermission() : Device.notificationPermission;
   Future<bool> shouldAskNotificationsFirst() async {
     notifyAsked = await LocalFlags.get('notifyAsked');
+    if (isLive && live!.supportsPush) {
+      if (_savedPushPreference == false || await LocalFlags.get('captainAlertChoice')) return false;
+      if (_savedPushPreference == true) return !notifyAsked && await pushStatus() != Permission.allowed;
+      // Older installs could grant iOS permission before registration without
+      // saving a role preference. Offer the existing opt-in once on that account.
+      return !notifyAsked || (_accountActive && await pushStatus() == Permission.allowed);
+    }
     if (notifyAsked) return false;
     if (await pushStatus() == Permission.allowed) {
       notifyAsked = true;
@@ -1018,17 +1028,63 @@ class CaptainStore extends ChangeNotifier {
   Future<void> answerNotificationsFirst({required bool yes, bool denied = false}) async {
     notifyAsked = true;
     await LocalFlags.set('notifyAsked', true);
+    if (isLive && live!.supportsPush) {
+      final account = live!.uid;
+      final key = 'captainAlertsPending/${account ?? "guest"}';
+      await LocalFlags.set('captainAlertChoice', true);
+      await LocalFlags.set(key, yes);
+      if (!yes) return;
+      if (denied) {
+        await Device.openSettings();
+        return;
+      }
+      try {
+        final permission = await live!.requestPushPermission();
+        if (permission != Permission.allowed) await LocalFlags.set(key, false);
+        if (_disposed || (account != null && account != live!.uid)) return;
+        set(() => systemPermission = permission);
+        await syncCaptainAlerts();
+      } catch (e) {
+        if (!_disposed) set(() => toast = backendError(e));
+      }
+      return;
+    }
     if (!yes) return;
     if (denied) {
       await Device.openSettings();
       return;
     }
-    if (isLive && live!.supportsPush && !signedUp) {
-      final p = await live!.requestPushPermission();
-      set(() => systemPermission = p);
-      return;
-    }
     setNotifications(true);
+  }
+
+  Future<void> syncCaptainAlerts() {
+    final pending = _pendingAlertSync;
+    if (pending != null) return pending;
+    late final Future<void> task;
+    task = _syncCaptainAlerts().whenComplete(() {
+      if (identical(_pendingAlertSync, task)) _pendingAlertSync = null;
+    });
+    return _pendingAlertSync = task;
+  }
+
+  Future<void> _syncCaptainAlerts() async {
+    final backend = live, account = liveUid, generation = _accountGeneration;
+    bool current() => !_disposed && _accountActive && _accountGeneration == generation && backend?.uid == account;
+    if (backend == null || !backend.supportsPush || account.isEmpty || !current()) return;
+    final key = 'captainAlertsPending/$account';
+    if (await LocalFlags.get('captainAlertsPending/guest') && current()) {
+      await LocalFlags.set(key, true);
+      await LocalFlags.set('captainAlertsPending/guest', false);
+    }
+    if (await LocalFlags.get(key) && current()) {
+      if (_savedPushPreference == null) {
+        if (await backend.pushPermission() != Permission.allowed || !current()) return;
+        await backend.call('setPushPreference', {'role': 'captain', 'enabled': true});
+      }
+      if (!current()) return;
+      await LocalFlags.set(key, false);
+    }
+    if (current()) await backend.registerPush('captain');
   }
 
   void setNotifications(bool on) {
@@ -1229,6 +1285,8 @@ class CaptainStore extends ChangeNotifier {
   }
 
   void _clearPrivateAccountData() {
+    _savedPushPreference = null;
+    _pendingAlertSync = null;
     _nextOfferExpiry?.cancel();
     name='';phone='';upi='';pendingPhone='';pendingUPI='';rating=0;
     registered=false;signedUp=false;exploring=false;online=false;onlineAfterSignUp=false;
@@ -1293,8 +1351,9 @@ class CaptainStore extends ChangeNotifier {
         if(state!=AppAccountRoleState.absent && !live!.registrationInProgress)live!.signOut().catchError((Object _){});
         changed();return;
       }
-      if(!_accountActive){_accountActive=true;live!.registerPush('captain').catchError((Object _) {});_bindCaptainData(uid,generation);}
       final d=s.data()??{},p=d['notificationPreferences']?['captain'];
+      _savedPushPreference = d['captainPushEnabled'] as bool?;
+      if(!_accountActive){_accountActive=true;unawaited(syncCaptainAlerts().catchError((Object _) {}));_bindCaptainData(uid,generation);}
       notificationsOn=d['captainPushEnabled']==true;
       if(p is Map){notifPrefs.soundOn=p['soundOn']!=false;notifPrefs.quietHours=p['quietHours']==true;notifPrefs.mutedUntil=p['mutedUntil'] is num?DateTime.fromMillisecondsSinceEpoch((p['mutedUntil'] as num).toInt()):null;notifPrefs.off={for(final c in WNotifCategory.values)if(c!=WNotifCategory.account&&(p['offCategories'] as List? ?? []).contains(c.name))c};}
       final path=d['captainPhotoPath'] as String?;
@@ -1750,6 +1809,10 @@ String? openWNotif(WNotif n, CaptainStore store, WRouterC router) {
           store.openMonthlyId=n.jobId;router.push(const R(N.monthlyAlert));return null;
         }else if(store.online&&store.liveOffers.any((j)=>j.id==n.jobId)){
           router.push(const R(N.jobAlert));return null;
+        }
+        if (!store.offerOutcomes.containsKey(n.jobId)) {
+          router.push(const R(N.openJobs));
+          return null;
         }
         return store.t('This job is no longer available.', 'यह काम अब उपलब्ध नहीं है।', 'ఈ పని ఇప్పుడు అందుబాటులో లేదు.');
       }

@@ -68,7 +68,7 @@ class _CaptainAppState extends State<CaptainApp> with WidgetsBindingObserver {
     store.foreground(s==AppLifecycleState.resumed);
     if (s == AppLifecycleState.resumed) {
       store.refreshSystemPermission();
-      store.live?.registerPush('captain').catchError((Object _) {});
+      store.syncCaptainAlerts().catchError((Object _) {});
     }
   }
 

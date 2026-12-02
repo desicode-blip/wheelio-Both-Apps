@@ -120,16 +120,26 @@ preserves a valid offer and an existing claim. For an already-started window,
 availability requires an eligible Captain online. Future windows use scheduled
 coverage. A Captain at the assigned-job limit for that day is excluded.
 
-For a two-phone retest:
+On iPhone, choosing **Turn on alerts** before signup now carries through to
+the authenticated Captain profile. A failed preference write retries when the
+app resumes. Previously granted system permission with no saved app choice
+gets the existing opt-in screen again. An explicit opt-out stays off. Opening
+an alert while the offer list is still loading opens **Find new jobs**.
 
-1. Use separate Customer and Captain logins. On the Captain phone, check approval,
+To retest on one iPhone or two devices:
+
+1. Use different phone numbers for Customer and Captain, including when both
+   apps are installed on the same iPhone. A Captain cannot accept their own
+   Customer order. In Captain, enable job alerts, check approval,
    set a work area covering the Customer's parking pin, set working hours covering
    the whole window and go online.
-2. Make a server-backed booking on the Customer phone and record the booking
+2. Make a server-backed booking in Customer and record the booking
    reference. An unpaid team test needs the Customer's Firebase UID enabled in
    the private test-booking configuration. Use a test without real payment when
    exercising only dispatch.
-3. Keep the Captain app open and check the alert and **Find new jobs**. If two
+3. On one iPhone, leave Captain online, switch to Customer to book, then check
+   for the Captain notification and switch back to **Find new jobs**. On two
+   devices also test with Captain in the foreground. If two
    eligible Captains are available, both should receive the offer. One acceptance
    should assign the wash and withdraw the competing offer.
 4. Follow the assigned wash through arrival, before photos, wash start, after

@@ -223,11 +223,12 @@ class LiveBackend {
   void listenPush(String role, void Function(String orderId) onOpen) {
     if (!supportsPush) return;
     _pushOpened?.cancel();
-    void open(RemoteMessage message) {
-      if (phoneVerified &&
-          message.data['role'] == role &&
-          message.data['orderId'] is String)
-        onOpen(message.data['orderId']);
+    Future<void> open(RemoteMessage message) async {
+      final id = message.data['orderId'];
+      if (message.data['role'] != role || id is! String || id.isEmpty) return;
+      // A notification can cold-start the app before Auth restores its session.
+      if (!phoneVerified && (await sessions.first)?.phoneNumber == null) return;
+      if (phoneVerified) onOpen(id);
     }
 
     _pushOpened = FirebaseMessaging.onMessageOpenedApp.listen(open);

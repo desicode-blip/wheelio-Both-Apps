@@ -90,14 +90,15 @@ class _CaptainHomeState extends State<CaptainHome> {
   Timer? _ring;
 
   // v2 SH-NOTIFY: ask once after install, on top of Home.
-  bool _notifyChecked = false;
+  String? _notifyCheckedFor;
   void _askNotificationsOnce() {
-    if (_notifyChecked) return;
-    _notifyChecked = true;
     final store = context.store, router = context.router;
+    if (!store.alertsProfileReady || _notifyCheckedFor == store.liveUid || router.path.isNotEmpty) return;
+    final account = store.liveUid;
+    _notifyCheckedFor = account;
     store.loadPreviewFeatures();
     store.shouldAskNotificationsFirst().then((ask) {
-      if (ask && mounted && router.path.isEmpty) router.go(N.notifyFirst);
+      if (ask && mounted && store.liveUid == account && router.path.isEmpty) router.go(N.notifyFirst);
     });
   }
 
@@ -112,10 +113,12 @@ class _CaptainHomeState extends State<CaptainHome> {
       String ringKey(Job j)=>'${j.id}:${store.offerExpiry[j.id]?.millisecondsSinceEpoch}';
       final fresh = store.liveOffers.where((j) => !_rung.contains(ringKey(j))).toList();
       if (!want || fresh.isEmpty) return;
-      _rung.addAll(fresh.map(ringKey));
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || router.path.isNotEmpty || router.tab != 0) return;
+        if (!mounted || !Device.appIsActive || router.path.isNotEmpty || router.tab != 0) return;
         store.showLiveOffer(router);
+        if (router.isAt(N.jobAlert) || router.isAt(N.monthlyAlert)) {
+          _rung.addAll(fresh.map(ringKey));
+        }
       });
       return;
     }
