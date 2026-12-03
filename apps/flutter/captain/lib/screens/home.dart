@@ -146,10 +146,12 @@ class _CaptainHomeState extends State<CaptainHome> {
   void _setOnline(bool on) {
     final store = context.store;
     // Profile sent and not approved yet: explain, with the call option after 30 minutes.
-    if(on&&store.captainAreaEnabled&&store.registered&&!store.hasServiceArea){context.router.go(N.workArea);return;}
+    // 3 Dec (Aman): the first-time setup carries on into KYC (not the plain area editor).
+    if(on&&store.captainAreaEnabled&&store.registered&&!store.hasServiceArea){context.router.go(N.workSetup);return;}
+    // 3 Dec (Aman): under review, Go online lights up the "waiting for approval" card again.
     if (on && store.underReview) {
       store.awaitingApproval = true;
-      showReviewNotice(context);
+      store.highlightReview();
       return;
     }
     if (on && !store.registered) {
@@ -225,9 +227,18 @@ class _CaptainHomeState extends State<CaptainHome> {
     // After the first-time work profile while not approved yet (once the chip has glowed).
     if (store.reviewNoticePending && !store.workSetupLanding && !store.chipGlow && isTopScreen(context) && router.tab == 0) {
       store.reviewNoticePending = false;
+      final submitted = store.justSubmitted;
+      store.justSubmitted = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && context.store.underReview) showReviewNotice(context);
+        if (mounted && context.store.underReview) showReviewNotice(context, submitted: submitted);
       });
+    }
+    // 3 Dec (Aman): sign-up started from Go online carries on into onboarding by itself.
+    if (store.resumeOnboarding && store.liveLoaded && isTopScreen(context) && router.tab == 0) {
+      store.resumeOnboarding = false;
+      if (!store.signedUp && !store.underReview) {
+        WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) continueOnboarding(context.store, context.router); });
+      }
     }
     final pad = MediaQuery.paddingOf(context);
     return ColoredBox(
@@ -353,7 +364,10 @@ class _CaptainHomeState extends State<CaptainHome> {
                     ]
                   else ...[
                     const _WelcomeBanner(),
-                    if (store.registered) ...[
+                    if (store.registered && store.isLive && store.underReview && (!store.captainAreaEnabled || store.hasServiceArea)) ...[
+                      const SizedBox(height: 14),
+                      const ReviewStatusCard(),
+                    ] else if (store.registered) ...[
                       const SizedBox(height: 14),
                       WCard(
                         onTap: () {
@@ -2676,6 +2690,92 @@ class JobOfferDetails extends StatelessWidget {
           const SizedBox(height: 14),
           BookingChip(job: j),
       ],
+    );
+  }
+}
+
+
+/// 3 Dec 2026 (Aman): after the documents are sent, Home keeps saying so, with the
+/// countdown, the whole time the Captain waits. Tapping Go online lights it up again
+/// for a few seconds; tapping the card opens the details.
+class ReviewStatusCard extends StatefulWidget {
+  const ReviewStatusCard({super.key});
+  @override
+  State<ReviewStatusCard> createState() => _ReviewStatusCardState();
+}
+
+class _ReviewStatusCardState extends State<ReviewStatusCard> {
+  Timer? _tick, _glowOff;
+  int _seen = -1;
+  bool _glow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) setState(() {}); });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    _glowOff?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    if (_seen != store.reviewHighlight) {
+      final first = _seen == -1;
+      _seen = store.reviewHighlight;
+      if (!first) {
+        _glow = true;
+        Device.buzz();
+        _glowOff?.cancel();
+        _glowOff = Timer(const Duration(milliseconds: 2600), () { if (mounted) setState(() => _glow = false); });
+      }
+    }
+    final left = store.callUnlocksIn;
+    final mmss = '${left.inMinutes.toString().padLeft(2, '0')}:${(left.inSeconds % 60).toString().padLeft(2, '0')}';
+    return Pressable(
+      label: 'Documents submitted, waiting for approval',
+      onTap: () => showReviewNotice(context),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: _glow ? Tone.wait.background : WColor.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _glow ? Tone.wait.bannerText : WColor.border, width: _glow ? 2 : 1),
+          boxShadow: _glow ? [BoxShadow(color: Tone.wait.bannerText.withValues(alpha: 0.25), blurRadius: 18, spreadRadius: 1)] : const [],
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const WIconBox(WIcon.check, size: 48, tone: Tone.ok),
+            const SizedBox(width: 14),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              WText(store.t('Documents submitted', 'दस्तावेज़ जमा हो गए', 'పత్రాలు సమర్పించబడ్డాయి'), WType.title, size: 17),
+              const SizedBox(height: 3),
+              WText(store.t('Waiting for approval from WashKrew. You’ll go online by yourself once approved.', 'WashKrew की मंज़ूरी का इंतज़ार है। मंज़ूरी मिलते ही आप अपने आप ऑनलाइन हो जाएंगे।', 'WashKrew ఆమోదం కోసం వేచి ఉన్నాం. ఆమోదం రాగానే మీరు ఆటోమేటిక్‌గా ఆన్‌లైన్ అవుతారు.'), WType.caption),
+            ])),
+          ]),
+          const SizedBox(height: 12),
+          Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(color: WColor.canvas, borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              const WIconView(WIcon.clock, size: 17, color: WColor.secondary),
+              const SizedBox(width: 10),
+              Expanded(child: WText(left > Duration.zero
+                  ? store.t('Usually approved within', 'आमतौर पर मंज़ूरी', 'సాధారణంగా ఆమోదం')
+                  : store.t('Taking longer than usual · tap to call us', 'सामान्य से ज़्यादा समय · कॉल के लिए दबाएं', 'సాధారణం కంటే ఎక్కువ సమయం · కాల్ కోసం నొక్కండి'), WType.caption, color: WColor.heading, size: 14.5)),
+              if (left > Duration.zero) WText(mmss, WType.section, weight: semibold, mono: true),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 }

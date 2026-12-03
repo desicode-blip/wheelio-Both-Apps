@@ -107,7 +107,9 @@ void main() {
       expect(store.uploads, 1);
       store.upload.complete();
       await tester.pumpAndSettle();
-      expect(router.last?.n, N.steps);
+      // 3 Dec (Aman): straight on to the next step (the steps list stays underneath).
+      expect(router.path.first.route.n, N.steps);
+      expect(router.path, hasLength(2));
       expect(store.steps[KycStep.photo], KycState.done);
       expect(store.signedUp, false);
       await cleanup(tester, store, router);
@@ -172,7 +174,9 @@ void main() {
       expect(store.payoutCalls, 1);
       store.payout.complete();
       await tester.pumpAndSettle();
-      expect(router.last?.n, N.steps);
+      // 3 Dec (Aman): straight on to the next step (the steps list stays underneath).
+      expect(router.path.first.route.n, N.steps);
+      expect(router.path, hasLength(2));
       expect(store.steps[KycStep.bank], KycState.done);
       expect(store.signedUp, false);
       await cleanup(tester, store, router);

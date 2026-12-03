@@ -168,3 +168,20 @@ Phone notification delivery and a live payment require separate device acceptanc
 - **Deploy check (3 Dec).** The live Functions are still the 11 Nov version
   (`identifyVehicle` returns 404), so the 14 Nov server work and Ajay's 2 Dec offer-delivery
   fix are not live. Captain job offers and their push depend on that deploy.
+
+## Captain onboarding without stops, submitted state and approval, 3 December 2026 (Aman)
+
+- **One step after another.** From **Go online** to "documents submitted" the Captain is
+  never dropped on Home mid-way. `continueOnboarding` (onboarding.dart) opens the next step
+  after the serving area, Aadhaar, selfie and payout, each with a short confirmation toast
+  ("Aadhaar saved"…). Two former stops are fixed: sign-up from Go online now carries on by
+  itself once the profile loads (`resumeOnboarding`), and Go online without an area opens
+  the first-time setup (which continues into KYC) instead of the plain area editor.
+- **Submitted.** After "I agree" Home shows "Documents submitted · waiting for approval from
+  WashKrew", which fades by itself after 5 s. A `ReviewStatusCard` then stays on Home with
+  the 30-minute countdown (then "Taking longer than usual · tap to call us"). Go online no
+  longer opens a dialog: it lights the card up again for about 2.5 s.
+- **Approved.** In the app: the "Your account is approved" pop-up opens at once on any screen
+  with a short celebration chime (`Device.celebrate()`, `washkrew_ui/lib/sounds/celebrate.wav`,
+  generated in-house). App closed: the approval push now reads "You’re approved! Welcome to
+  WashKrew" / "Congratulations! Open WashKrew Captain and go online…" (server, needs deploy).

@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:app_settings/app_settings.dart';
@@ -60,6 +61,25 @@ class Device {
     if (kIsWeb) {
       impl.ding();
     } else {
+      SystemSound.play(SystemSoundType.alert);
+    }
+  }
+
+  /// 3 Dec 2026 (Aman): a short, happy chime for good news (Captain approved).
+  static void celebrate() {
+    HapticFeedback.mediumImpact();
+    if (kIsWeb) {
+      impl.ding();
+      return;
+    }
+    try {
+      final player = AudioPlayer()..audioCache = AudioCache(prefix: '');
+      player.onPlayerComplete.first.then((_) => player.dispose());
+      player.play(AssetSource('packages/washkrew_ui/lib/sounds/celebrate.wav'), volume: 0.8).catchError((Object _) {
+        SystemSound.play(SystemSoundType.alert);
+        player.dispose();
+      });
+    } catch (_) {
       SystemSound.play(SystemSoundType.alert);
     }
   }

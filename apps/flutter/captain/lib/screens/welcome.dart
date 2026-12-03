@@ -7,6 +7,7 @@ import 'package:washkrew_ui/washkrew_ui.dart';
 import 'package:washkrew_firebase/washkrew_firebase.dart';
 
 import '../data/store.dart';
+import 'onboarding.dart' show continueOnboarding;
 import 'parts.dart';
 
 // MARK: W01 Choose your language
@@ -536,8 +537,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   if(widget.verified && store.live!.verifiedPhone == '+91${store.phone}'){
                     await store.completeLiveRegistration(name.trim());
                     if(!mounted)return;
-                    if(widget.fixName){router.home();return;}
-                    store.finishRegistration();router.home();return;
+                    // 3 Dec (Aman): a missing name fixed mid-onboarding goes back to the step it came from.
+                    if(widget.fixName){if(router.path.length>1){continueOnboarding(store,router);}else{router.home();}return;}
+                    final resume=store.onlineAfterSignUp;
+                    store.finishRegistration();if(resume&&store.isLive)store.resumeOnboarding=true;router.home();return;
                   }
                   await store.liveRequestOtp(store.phone);
                 } catch (_) {
@@ -779,7 +782,9 @@ class _WOtpScreenState extends State<WOtpScreen> {
       }
       if (!mounted) return;
       setState(() => verifying = false);
+      final resume = store.onlineAfterSignUp;
       store.finishRegistration();
+      if (resume && store.isLive) store.resumeOnboarding = true;
       router.home();
       return;
     }

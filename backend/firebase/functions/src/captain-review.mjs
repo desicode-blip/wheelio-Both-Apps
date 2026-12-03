@@ -97,7 +97,7 @@ export async function reviewCaptainApplication(service,auth,data){
       reviewReason:reason,reviewIssues:decision==='approve'?[]:[...new Set(issues)],reviewedAt:stamp(),reviewedBy:reviewer.email,updatedAt:stamp()});
     signal(tx,service);
     tx.create(ref.collection('applicationReviews').doc(reviewId),{decision,reason,issues:decision==='approve'?[]:issues,societyIds:decision==='approve'?societyIds:[],reviewer,previousVersion:data.expectedVersion,identityReviewed:data.identityReviewed===true,payoutReviewed:data.payoutReviewed===true,createdAt:stamp()});
-    tx.create(service.db.doc(`notifications/${reviewId}`),{recipientId:id,role:'captain',category:'account',kind:'applicationReview',title:decision==='approve'?'Your Captain profile is approved':'Your application needs corrections',body:reason,read:false,createdAt:stamp()});
+    tx.create(service.db.doc(`notifications/${reviewId}`),{recipientId:id,role:'captain',category:'account',kind:'applicationReview',title:decision==='approve'?'You’re approved! Welcome to WashKrew':'Your application needs corrections',body:decision==='approve'?'Congratulations! Open WashKrew Captain and go online to start getting jobs near you.':reason,read:false,createdAt:stamp()});
   });
   return {ok:true,decision,captainId:id,reviewId};
 }

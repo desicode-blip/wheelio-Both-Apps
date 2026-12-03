@@ -33,6 +33,8 @@ test('human approval records reviewer/note/societies and notifies without fabric
  const c=(await db.doc('captains/applicant').get()).data();assert.equal(c.approved,true);assert.equal(c.online,false);assert.equal(c.trainingCompletedAt,undefined);assert.equal(c.approvedBy,email);assert.deepEqual(c.societyIds,['soc_avatar']);
  const log=(await db.doc(`captains/applicant/applicationReviews/${result.reviewId}`).get()).data();assert.equal(log.reviewer.email,email);assert.equal(log.identityReviewed,true);
  const notification=(await db.doc(`notifications/${result.reviewId}`).get()).data();assert.equal(notification.kind,'applicationReview');assert.equal(notification.role,'captain');
+ // 3 Dec (Aman): the approval push congratulates and says what to do next.
+ assert.match(notification.title,/approved/);assert.match(notification.body,/go online/);
  await assert.rejects(service.reviewCaptainApplication(reviewer(),await decision()),{code:'failed-precondition'});
 });
 

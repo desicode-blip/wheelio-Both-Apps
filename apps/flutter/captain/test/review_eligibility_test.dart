@@ -6,6 +6,9 @@ import 'package:washkrew_captain/screens/home.dart';
 import 'package:washkrew_captain/screens/wash.dart';
 
 // Exercises the production-state guards without Firebase or a real account.
+/// Stands in for a Firestore Timestamp (only toDate() is read).
+class _JustNow { DateTime toDate() => DateTime.now(); }
+
 class FirebaseStateStore extends CaptainStore {
   @override
   bool get isLive => true;
@@ -17,11 +20,18 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
     final store=FirebaseStateStore()..registered=true..kycStatus='underReview';
     store.liveConfig={'coveragePolicy':'captainAreaV1','training':{'enabled':false,'required':false}};
-    store.liveCaptain={'serviceArea':{'label':'Work area','radiusKm':3,'center':{'latitude':17.4,'longitude':78.4}}};
+    store.liveCaptain={'serviceArea':{'label':'Work area','radiusKm':3,'center':{'latitude':17.4,'longitude':78.4}},'submittedAt':_JustNow()};
     store.refreshKycSteps();final router=WRouterC();
     await tester.pumpWidget(CaptainScope(store:store,router:router,child:const MaterialApp(home:CaptainHome())));
-    expect(find.text('Documents under review'),findsOneWidget);
+    // 3 Dec (Aman): the "submitted, waiting for approval" card with its countdown stays on Home.
+    expect(find.text('Documents submitted'),findsOneWidget);
+    expect(find.text('Usually approved within'),findsOneWidget);
     expect(find.text('Finish KYC to take jobs'),findsNothing);
+    // Go online doesn't open anything new: it lights the card up again.
+    final before=store.reviewHighlight;
+    await tester.tap(find.text('Go online'));await tester.pump();
+    expect(store.reviewHighlight,before+1);expect(router.path,isEmpty);
+    await tester.pump(const Duration(seconds:3));
     expect(store.signedUp,isFalse);expect(store.online,isFalse);
     await tester.pumpWidget(const SizedBox());store.dispose();router.dispose();
   });

@@ -131,6 +131,16 @@ class _RootState extends State<_Root>{
         if(mounted&&!store.hasProfileName&&!router.isAt(N.signUp))router.replace(const [R(N.signUp,index:2)]);
       });
     }
+    // 3 Dec (Aman): approved by the WashKrew team while the app is open (or on the first
+    // open after approval): congratulate right away, on any screen, with a happy chime.
+    if(store.isLive&&store.approvalNoticePending&&store.liveLoaded&&store.signedUp&&Device.appIsActive){
+      store.markApprovalSeen();
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(!mounted)return;
+        Device.celebrate();
+        showApprovedNotice(context);
+      });
+    }
     if(store.isLive&&store.liveUid.isNotEmpty&&store.liveLoaded&&store.liveOrdersLoaded&&store.signedUp&&store.hasProfileName&&restoredAccount!=store.liveUid){
       restoredAccount=store.liveUid;
       final account=store.liveUid;

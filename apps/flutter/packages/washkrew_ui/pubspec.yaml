@@ -31,6 +31,8 @@ flutter:
   # WashKrew logo PNGs (1x, 2.0x, 3.0x), rendered from the SVG masters in /brand.
   assets:
     - lib/brand/
+    # 3 Dec 2026: short celebration chime (Captain approval), generated, no licence needed.
+    - lib/sounds/
   # Roboto ships with both current apps, so text looks
   # the same everywhere and never waits for a download.
   fonts:

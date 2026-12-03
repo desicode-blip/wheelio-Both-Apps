@@ -6,6 +6,7 @@ import 'package:washkrew_firebase/washkrew_firebase.dart';
 import '../data/store.dart';
 import 'parts.dart';
 import 'help.dart' show WorkSlotsEditor;
+import 'onboarding.dart' show continueOnboarding;
 
 /// Owner-authorized coverage editor. The saved centre is independent of job GPS.
 class ServiceAreaScreen extends StatefulWidget {
@@ -188,16 +189,7 @@ class _ServiceAreaScreenState extends State<ServiceAreaScreen> {
       });
       if (widget.setup) {
         // 14 Nov (Aman): straight on to the next step, not back to Home.
-        final next = !store.hasProfileName ? const R(N.signUp, index: 2) : switch (store.nextStep) {
-          KycStep.aadhaar => const R(N.aadhaar),
-          KycStep.photo => const R(N.selfie),
-          KycStep.bank => const R(N.bank),
-          KycStep.training => const R(N.training),
-          KycStep.quiz => const R(N.quiz),
-          KycStep.area => null,
-          null => store.underReview ? null : const R(N.rules),
-        };
-        router.replace([const R(N.steps), ?next]);
+        continueOnboarding(store, router);
       } else {
         router.pop();
       }

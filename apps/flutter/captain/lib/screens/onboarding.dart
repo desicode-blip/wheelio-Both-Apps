@@ -274,8 +274,9 @@ class _AadhaarScreenState extends State<AadhaarScreen> {
   }
 
   void _continue() {
-    context.store.complete(KycStep.aadhaar);
-    context.router.replace(const [R(N.steps)]);
+    final store = context.store;
+    store.complete(KycStep.aadhaar);
+    continueOnboarding(store, context.router, done: store.t('Aadhaar saved', 'आधार सेव हो गया', 'ఆధార్ సేవ్ అయింది'));
   }
 
   String _issueBadge(CaptainStore store) => switch (issue) {
@@ -389,7 +390,7 @@ class _SelfieScreenState extends State<SelfieScreen> with WidgetsBindingObserver
   Future<void> _shoot() async {
     if (busy) return;
     final store = context.store, router = context.router;
-    if (!store.isLive) { store.complete(KycStep.photo); router.replace(const [R(N.steps)]); return; }
+    if (!store.isLive) { store.complete(KycStep.photo); continueOnboarding(store, router, done: store.t('Photo saved', 'फ़ोटो सेव हो गई', 'ఫోటో సేవ్ అయింది')); return; }
     if (camera.denied) { store.set(() => store.toast = 'Allow Camera access in Settings, then return here.'); Device.openSettings(); return; }
     if (!camera.ready) { camera.start(front: true); return; }
     setState(() => busy = true);
@@ -399,7 +400,7 @@ class _SelfieScreenState extends State<SelfieScreen> with WidgetsBindingObserver
       setState(() => captured = bytes);
       await camera.stop();
       await store.liveUploadKyc('selfie', bytes);
-      if (mounted) { visible = false; router.replace(const [R(N.steps)]); }
+      if (mounted) { visible = false; continueOnboarding(store, router, done: store.t('Photo saved', 'फ़ोटो सेव हो गई', 'ఫోటో సేవ్ అయింది')); }
     } catch (e) { if (mounted) { setState(() => captured = null); store.set(() => store.toast = e is MediaAccessException ? e.message : backendError(e)); } }
     finally { if (mounted) { setState(() => busy = false); if (visible && isTopScreen(context) && !camera.ready) camera.start(front: true); } }
   }
@@ -499,7 +500,7 @@ class _BankScreenState extends State<BankScreen> {
           }
           store.set(() => store.upi = savedAccount==null?savedUpi:store.upi);
           store.complete(KycStep.bank);
-          router.replace(const [R(N.steps)]);
+          continueOnboarding(store, router, done: store.t('Payout details saved', 'पेमेंट की जानकारी सेव हो गई', 'చెల్లింపు వివరాలు సేవ్ అయ్యాయి'));
           } finally {if(mounted)setState(()=>saving=false);}
         }),
       ),
@@ -986,6 +987,9 @@ class _RulesScreenState extends State<RulesScreen> {
           }
         }
         store.startReview();
+        // 3 Dec (Aman): "Documents submitted, waiting for approval" pops up on Home, fades
+        // away by itself, and stays as a card with the countdown.
+        store.set(() { store.reviewNoticePending = true; store.justSubmitted = true; });
         // Documents sent and the review countdown runs: first set up the work profile.
         if(store.captainAreaEnabled){router.home();}else{router.go(N.workSetup);}
         } finally {if(mounted)setState(()=>submitting=false);}
@@ -1003,6 +1007,42 @@ class _RulesScreenState extends State<RulesScreen> {
 }
 
 // MARK: Account approved (pop-up on Home, first open after approval)
+
+/// 3 Dec 2026 (Aman): from "Go online" to "documents submitted" the Captain moves from
+/// one step straight into the next, never back to Home in between. [done] is the short
+/// confirmation shown for the step just finished.
+R? nextOnboardingRoute(CaptainStore store) => switch (store.nextStep) {
+      KycStep.area => const R(N.workSetup),
+      KycStep.aadhaar => const R(N.aadhaar),
+      KycStep.photo => const R(N.selfie),
+      KycStep.bank => const R(N.bank),
+      KycStep.training => const R(N.training),
+      KycStep.quiz => const R(N.quiz),
+      null => store.underReview ? null : const R(N.rules),
+    };
+
+void continueOnboarding(CaptainStore store, WRouterC router, {String? done}) {
+  if (done != null) store.set(() => store.toast = done);
+  if (store.signedUp) {
+    router.home();
+    return;
+  }
+  if (store.isLive && !store.hasProfileName) {
+    router.replace(const [R(N.steps), R(N.signUp, index: 2)]);
+    return;
+  }
+  if (store.underReview) {
+    store.set(() => store.reviewNoticePending = true);
+    router.home();
+    return;
+  }
+  final next = nextOnboardingRoute(store);
+  if (next?.n == N.workSetup) {
+    router.replace([next!]);
+    return;
+  }
+  router.replace([const R(N.steps), ?next]);
+}
 
 Future<void> showApprovedNotice(BuildContext context) {
   final store = context.store;
@@ -1051,7 +1091,9 @@ Future<void> showApprovedNotice(BuildContext context) {
 // Replaces the W13 review-call screen (removed 27 Oct). Shown on Home while the profile is
 // not approved. The call option appears once the 30-minute automatic review time is over.
 
-Future<void> showReviewNotice(BuildContext context) {
+/// [submitted]: 3 Dec (Aman), right after "I agree": "Documents submitted, waiting for
+/// approval", which fades away by itself after a few seconds.
+Future<void> showReviewNotice(BuildContext context, {bool submitted = false}) {
   final store = context.store;
   return showGeneralDialog<void>(
     context: context,
@@ -1059,20 +1101,21 @@ Future<void> showReviewNotice(BuildContext context) {
     barrierLabel: 'Close',
     barrierColor: WColor.scrim,
     transitionDuration: const Duration(milliseconds: 180),
-    pageBuilder: (_, _, _) => _ReviewNotice(store: store),
+    pageBuilder: (_, _, _) => _ReviewNotice(store: store, submitted: submitted),
     transitionBuilder: (_, animation, _, child) => FadeTransition(opacity: animation, child: child),
   );
 }
 
 class _ReviewNotice extends StatefulWidget {
-  const _ReviewNotice({required this.store});
+  const _ReviewNotice({required this.store, this.submitted = false});
   final CaptainStore store;
+  final bool submitted;
   @override
   State<_ReviewNotice> createState() => _ReviewNoticeState();
 }
 
 class _ReviewNoticeState extends State<_ReviewNotice> {
-  Timer? _tick;
+  Timer? _tick, _fade;
   bool _closing = false;
 
   void _close() {
@@ -1087,6 +1130,7 @@ class _ReviewNoticeState extends State<_ReviewNotice> {
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
+    if (widget.submitted) _fade = Timer(const Duration(seconds: 5), _close);
     widget.store.addListener(_approved);
   }
 
@@ -1098,6 +1142,7 @@ class _ReviewNoticeState extends State<_ReviewNotice> {
   @override
   void dispose() {
     _tick?.cancel();
+    _fade?.cancel();
     widget.store.removeListener(_approved);
     super.dispose();
   }
@@ -1115,12 +1160,18 @@ class _ReviewNoticeState extends State<_ReviewNotice> {
         child: Material(
           color: Colors.transparent,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const WIconBox(WIcon.clock, size: 52, tone: Tone.wait, radius: 26),
+            widget.submitted ? const WIconBox(WIcon.check, size: 52, tone: Tone.ok, radius: 26) : const WIconBox(WIcon.clock, size: 52, tone: Tone.wait, radius: 26),
             const SizedBox(height: 12),
-            WText(store.t('Your profile is under review', 'आपकी प्रोफ़ाइल की जाँच हो रही है', 'మీ ప్రొఫైల్ పరిశీలనలో ఉంది'), WType.section, weight: semibold),
+            WText(widget.submitted
+                ? store.t('Documents submitted', 'दस्तावेज़ जमा हो गए', 'పత్రాలు సమర్పించబడ్డాయి')
+                : store.t('Your profile is under review', 'आपकी प्रोफ़ाइल की जाँच हो रही है', 'మీ ప్రొఫైల్ పరిశీలనలో ఉంది'), WType.section, weight: semibold),
             const SizedBox(height: 12),
             WText(
-              store.t(
+              widget.submitted ? store.t(
+                'Waiting for approval from WashKrew. This usually takes up to 30 minutes. You’ll go online by yourself once it’s approved.',
+                'WashKrew की मंज़ूरी का इंतज़ार है। आमतौर पर 30 मिनट तक लगते हैं। मंज़ूरी मिलते ही आप अपने आप ऑनलाइन हो जाएंगे।',
+                'WashKrew ఆమోదం కోసం వేచి ఉన్నాం. సాధారణంగా 30 నిమిషాల వరకు పడుతుంది. ఆమోదం రాగానే మీరు ఆటోమేటిక్‌గా ఆన్‌లైన్ అవుతారు.',
+              ) : store.t(
                 'We’re checking your documents. This usually takes up to 30 minutes. You’ll go online by yourself once it’s approved.',
                 'हम आपके दस्तावेज़ जाँच रहे हैं। आमतौर पर 30 मिनट तक लगते हैं। मंज़ूरी मिलते ही आप अपने आप ऑनलाइन हो जाएंगे।',
                 'మేము మీ పత్రాలు చూస్తున్నాం. సాధారణంగా 30 నిమిషాల వరకు పడుతుంది. ఆమోదం రాగానే మీరు ఆటోమేటిక్‌గా ఆన్‌లైన్ అవుతారు.',

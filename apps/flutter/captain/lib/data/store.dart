@@ -557,6 +557,19 @@ class CaptainStore extends ChangeNotifier {
   /// Home shows the under-review pop-up once when this is set.
   bool reviewNoticePending = false;
 
+  /// 3 Dec (Aman): the application was just sent; the pop-up says "Documents submitted"
+  /// and fades by itself.
+  bool justSubmitted = false;
+
+  /// 3 Dec (Aman): bumped when a Captain under review taps Go online, so Home's
+  /// "waiting for approval" card lights up again for a few seconds.
+  int reviewHighlight = 0;
+  void highlightReview() => set(() => reviewHighlight++);
+
+  /// 3 Dec (Aman): sign-up started from Go online continues into onboarding on its own
+  /// once the Captain profile has loaded, instead of stopping on Home.
+  bool resumeOnboarding = false;
+
   /// First-time work profile closing into Home's "Jobs from" chip (animation running).
   bool workSetupLanding = false;
 
@@ -975,6 +988,8 @@ class CaptainStore extends ChangeNotifier {
   }
   void _present(WNotif n){
     final kind=n.kind;
+    // 3 Dec: approval shows as the full congratulation pop-up instead of a banner.
+    if (kind == WNotifKind.applicationReview && signedUp && Device.appIsActive) return;
     final ringsAnyway = kind == WNotifKind.newJob && online;
     if (!notificationsOn) return;
     if (!ringsAnyway && kind.category != WNotifCategory.account && notifPrefs.off.contains(kind.category)) return;
@@ -1300,7 +1315,7 @@ class CaptainStore extends ChangeNotifier {
     shots.clear();_evidenceVersions.clear();_evidenceUploads.clear();beforeDone={};afterDone={};
     _workflowOrderId=null;_shotJobId=null;ownerNoteHeard=false;kycFromJob=false;
     workMode=WorkMode.all;radiusKm=3;chosenSocieties={};workPlace='';workSlots=[];workDays={};
-    _reviewStartedLocal=null;awaitingApproval=false;reviewNoticePending=false;workSetupLanding=false;chipGlow=false;
+    _reviewStartedLocal=null;awaitingApproval=false;reviewNoticePending=false;justSubmitted=false;resumeOnboarding=false;workSetupLanding=false;chipGlow=false;
     levelDay=1;jobLimit=0;jobsToday=0;earnedToday=0;approvedToday=0;waitingToday=0;
     _preferenceSave?.cancel();_locationTimer?.cancel();_locationTimer=null;_sharingLocation=false;_presence.clear();
     noShowPlate='';noShowCancelled=false;noShowDemo=false;jobLate=false;slotEnded=false;
