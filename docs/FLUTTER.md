@@ -165,9 +165,11 @@ Phone notification delivery and a live payment require separate device acceptanc
 - **Full-screen offer anywhere.** With the app open, a new offer now opens the job alert
   from any screen, not only Home or a main tab; it waits (banner only) during camera,
   upload and sign-in steps or while an alert is already up.
-- **Deploy check (3 Dec).** The live Functions are still the 11 Nov version
-  (`identifyVehicle` returns 404), so the 14 Nov server work and Ajay's 2 Dec offer-delivery
-  fix are not live. Captain job offers and their push depend on that deploy.
+- **Deployment verification.** The original 3 December handoff inferred an old
+  server from `identifyVehicle` returning 404. Authenticated inspection found a
+  mixed deployment, including 18 Functions updated on 2 December. The missing
+  callable also needed inclusion in `configure-api-access`. See
+  [the verified rollout record](v2/FUNCTIONS-ROLLOUT-2026-12-04.md).
 
 ## Captain onboarding without stops, submitted state and approval, 3 December 2026 (Aman)
 
