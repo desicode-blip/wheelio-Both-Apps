@@ -64,6 +64,22 @@ void main() {
     expect(weekdaysOf(s.monthlyOffers.first.assignment.dates), 'Mon, Wed, Fri');
   });
 
+  testWidgets('3 Dec: an open app shows the full-screen offer from any screen except camera steps', (t) async {
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final store = LiveOffers()..online = true..liveOffers = [_job('a')];
+    final router = WRouterC()..tab = 2..go(N.notifications);
+    store.showLiveOffer(router);
+    expect(router.isAt(N.jobAlert), isTrue);
+    store.showLiveOffer(router);
+    expect(router.path.where((e) => e.route.n == N.jobAlert), hasLength(1));
+    final busy = WRouterC()..go(N.afterPhotos);
+    store.showLiveOffer(busy);
+    expect(busy.isAt(N.afterPhotos), isTrue);
+    store.dispose();
+    router.dispose();
+    busy.dispose();
+  });
+
   testWidgets('Home and the offer listener route the same monthly offer once', (t) async {
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final store = LiveOffers()..online = true

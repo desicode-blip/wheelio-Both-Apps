@@ -140,9 +140,17 @@ extension MonthlyJobsStore on CaptainStore {
   }
 
   /// Use the same destination on Home, on resume and after a renewed offer.
+  /// 3 Dec (Aman): with the app open, a new job opens as the full-screen offer from any
+  /// screen, not only Home. It waits (the in-app banner still shows) only while a job
+  /// alert is already up or the Captain is in the middle of a camera, upload or sign-in step.
+  static const _dontInterrupt = {
+    N.jobAlert, N.monthlyAlert, N.camera, N.beforePhotos, N.afterPhotos, N.washing, N.photoDark,
+    N.uploading, N.aiCheck, N.faceCheck, N.selfie, N.aadhaar, N.signUp, N.otp, N.changePhone,
+  };
   void showLiveOffer(WRouterC router) {
     if (!isLive || !online || !Device.appIsActive) return;
-    if (router.path.isNotEmpty && !router.isAt(N.jobMissed)) return;
+    if (router.path.any((e) => e.route.n == N.jobAlert || e.route.n == N.monthlyAlert)) return;
+    if (router.path.isNotEmpty && _dontInterrupt.contains(router.last!.n)) return;
     final monthly = monthlyOffers.where((o) => !declinedMonthly.contains(o.id)).firstOrNull;
     if (monthly == null && oneTimeOffers.isEmpty) return;
     if (monthly != null) openMonthlyId = monthly.id;
