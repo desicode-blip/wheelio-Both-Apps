@@ -69,18 +69,31 @@ store release or provider webhook setting is changed by this rollout.
 
 ## Device retest
 
-1. Pull the current `staging` and rebuild both Flutter apps on Aman's Mac/phones.
-   The latest full-screen offer behavior requires the new Captain app.
-2. In Captain, save the intended work area/days/hours, enable alerts and go Online.
+On Aman's Mac, from the repository root, pull `staging` and install both apps.
+Use separate iPhones if available. Get their device IDs with `flutter devices`.
+
+```sh
+git switch staging
+git pull --ff-only origin staging
+bash apps/flutter/tool/run-ios.sh customer --device CUSTOMER_IPHONE_ID
+bash apps/flutter/tool/run-ios.sh captain --device CAPTAIN_IPHONE_ID
+```
+
+For one connected iPhone, `bash apps/flutter/tool/run-ios.sh` installs both apps.
+
+1. In Captain, save the intended work area, days and hours, enable alerts and go Online.
    For Prad's present setup, choose a booking address inside his saved 5 km circle
    and a future window entirely within noon–10 PM. Alternatively, he can save
    his actual intended area in the existing editor.
-3. Use a different Customer account. A normal live booking needs verified captured
+2. Use different Customer and Captain accounts, including on one phone. A normal live booking needs verified captured
    payment. No accounts are currently enabled for unpaid team bookings; that route
    requires privately identifying the intended testers and matching payment mode.
-4. Check the offer with Captain open on another screen, then with the app in the
+3. Check the offer with Captain open on another screen, then with the app in the
    background/closed. Accept once, complete the wash and verify Customer approval.
    If push is absent, inspect device permission, registration and provider errors.
+4. If a check fails, share the staging commit, device and iOS version, UPI app and
+   outcome if relevant, and whether Captain was open or in the background. Include
+   the booking reference and attempt time privately so the server record can be found.
 
 A real App Store paid Basic wash and physical iPhone/Android push delivery remain
 device acceptance checks. Server verification and Windows tests cannot establish
@@ -88,3 +101,8 @@ that a notification appeared on a phone.
 
 See [Aman's complete checklist](AJAY-TODO-2026-12-03.md) for the separately gated
 payment-failure webhook event, team tests, feature activation and store releases.
+
+The pre-push check confirmed both the WashKrew live and configured test Razorpay
+webhooks are active and subscribe to `payment.captured` and `order.paid`.
+Neither subscribes to `payment.failed`. The failed-payment push test still
+depends on that event subscription.
