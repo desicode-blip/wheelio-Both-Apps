@@ -58,9 +58,15 @@ void main(){
  testWidgets('shutter advances the side without stopping/reopening camera or waiting for upload',(tester)async{
    final store=PhotoFixture(),router=WRouterC(),camera=CaptureFixture();
    await show(tester,store,router,JobCameraScreen(after:false,side:0,cameraController:camera));
-   await tester.tap(find.byWidgetPredicate((w)=>w is Pressable&&w.label=='Take photo'));await tester.pump();
-   await tester.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:300)));
+   await tester.tap(find.byWidgetPredicate((w) => w is Pressable && w.label == 'Take photo'));
    await tester.pump();
+   // The isolate needs real time. Pump the widget test zone between yields so
+   // the camera can process the result and queue the photo as soon as it arrives.
+   final wait = Stopwatch()..start();
+   while (store.captures == 0 && wait.elapsed < const Duration(seconds: 15)) {
+     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+     await tester.pump();
+   }
    expect(store.captures,1);expect(store.beforeDone,{0});expect(find.text('Back'),findsOneWidget);expect(camera.stops,0);
    await tester.pumpWidget(const SizedBox());store.dispose();router.dispose();
  });
