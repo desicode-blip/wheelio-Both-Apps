@@ -223,9 +223,13 @@ class LiveBackend {
   void listenPush(String role, void Function(String orderId) onOpen) {
     if (!supportsPush) return;
     _pushOpened?.cancel();
-    Future<void> open(RemoteMessage message) async {
+    Future<void> open(RemoteMessage message, {bool coldStart = false}) async {
       final id = message.data['orderId'];
       if (message.data['role'] != role || id is! String || id.isEmpty) return;
+      // 3 Dec (Aman): "Payment received / didn't go through · Tap to go back to WashKrew"
+      // only brings the app forward; the open checkout carries on by itself. After a cold
+      // start there is no checkout left, so the booking opens as usual.
+      if (message.data['returnOnly'] == '1' && !coldStart) return;
       // A notification can cold-start the app before Auth restores its session.
       if (!phoneVerified && (await sessions.first)?.phoneNumber == null) return;
       if (phoneVerified) onOpen(id);
@@ -233,7 +237,7 @@ class LiveBackend {
 
     _pushOpened = FirebaseMessaging.onMessageOpenedApp.listen(open);
     FirebaseMessaging.instance.getInitialMessage().then((m) {
-      if (m != null) open(m);
+      if (m != null) open(m, coldStart: true);
     });
   }
 

@@ -20,7 +20,7 @@ export function orderNotices(before,after) {
   // the one-step way back (iOS can't bring WashKrew forward by itself).
   const paidNow=before.status==='pendingPayment'&&after.status==='searching';
   return notices.filter(n=>n.recipientId).map(n=>paidNow&&n.role==='customer'&&n.kind==='searching'
-    ? {...n,title:'Payment received · booking confirmed',body:'Tap to go back to WashKrew. We’re finding a captain for your wash.'}
+    ? {...n,returnOnly:true,title:'Payment received · booking confirmed',body:'Tap to go back to WashKrew. We’re finding a captain for your wash.'}
     : ({...n,body:n.role==='customer'&&n.kind==='cancelled'&&after.refundRequestId
     ? 'Open the booking to follow the admin-reviewed refund coupon request.'
     : n.role==='customer'&&n.kind==='cancelled'&&after.cancellationPolicy?.kind==='walletByTime'&&after.cancellationBenefit

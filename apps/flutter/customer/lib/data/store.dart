@@ -742,6 +742,7 @@ class AppStore extends ChangeNotifier {
           ? '${Fmt.rupees(o!.creditGiven)} credit is added. It comes off your next booking.'
           : d['body'] as String? ?? 'Open your booking to check the cancellation outcome.')),
       'disputed' => (NotificationKind.disputeDecision, 'We’ve got your report', o == null ? 'We’re checking the photos.' : 'We’re checking the photos for ${o.vehicle.plate}.'),
+      'paymentFailed' => (NotificationKind.paymentPending, d['title'] as String? ?? 'Payment didn’t go through', d['body'] as String? ?? 'Tap to go back to WashKrew and try again.'),
       'refund' => (NotificationKind.refundCredited, 'Refund update', 'Your refund of ${Fmt.rupees(o?.refund?.amount ?? o?.price ?? 0)} has an update.'),
       _ => (NotificationKind.bookingConfirmed, (d['title'] as String? ?? '').replaceFirst('Test · ', ''), d['body'] as String? ?? ''),
     };

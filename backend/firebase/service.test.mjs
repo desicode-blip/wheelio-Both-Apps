@@ -52,6 +52,20 @@ test('combined checkout validates booking and reuses the same booking, wallet re
  await assert.rejects(service.checkout(auth('other'),{bookingId:first.bookingId}),{code:'permission-denied'});
 });
 
+test('3 Dec: a failed UPI payment pushes "tap to go back" once; never after capture',async()=>{
+ const b=await service.createBooking(customer,input('failed-upi')),c=await service.checkout(customer,b);
+ const failed={id:'pay_failed_1',order_id:c.orderId,status:'failed'};
+ assert.equal(await service.paymentFailedNotice(failed,'test'),true);
+ assert.equal(await service.paymentFailedNotice(failed,'test'),false); // webhook retries: one push
+ const notices=(await db.collection('notifications').where('kind','==','paymentFailed').get()).docs.map(d=>d.data());
+ assert.equal(notices.length,1);assert.equal(notices[0].recipientId,'customer');assert.equal(notices[0].orderId,b.bookingId);
+ assert.equal(notices[0].returnOnly,true);assert.match(notices[0].body,/Tap to go back to WashKrew/);
+ assert.equal((await db.doc(`orders/${b.bookingId}`).get()).data().status,'pendingPayment'); // still payable
+ assert.equal(await service.paymentFailedNotice({id:'pay_other_mode',order_id:c.orderId},'live'),false);
+ assert.equal(await service.paymentFailedNotice({id:'pay_unknown',order_id:'order_nope'},'test'),false);
+ await service.capturePayment({id:'pay_ok',order_id:c.orderId,amount:c.amount,currency:'INR',status:'captured',method:'upi'});
+ assert.equal(await service.paymentFailedNotice({id:'pay_failed_2',order_id:c.orderId},'test'),false);
+});
 test('combined checkout rejects anonymous, conflicting, malformed and stale-price requests before provider creation',async()=>{
  await assert.rejects(service.checkout(null,{booking:input('combined-anon')}),{code:'unauthenticated'});
  for(const booking of [null,[],false])await assert.rejects(service.checkout(customer,{booking}),{code:'invalid-argument'});

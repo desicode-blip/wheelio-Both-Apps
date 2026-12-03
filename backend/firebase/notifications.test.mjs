@@ -33,6 +33,7 @@ test('wallet cancellations describe wallet outcome without a fictional bank refu
 test('the push at payment capture asks the customer to tap back from the UPI app',()=>{
   const [paid]=orderNotices({status:'pendingPayment'},{status:'searching',customerId:'c'});
   assert.equal(paid.title,'Payment received · booking confirmed');assert.match(paid.body,/Tap to go back to WashKrew/);
+  assert.equal(paid.returnOnly,true); // 3 Dec: tapping it only brings the app back
   const [later]=orderNotices({status:'onTheWay'},{status:'searching',customerId:'c'});
   assert.equal(later.title,'Booking confirmed');
 });

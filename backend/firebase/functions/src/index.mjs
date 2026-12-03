@@ -240,6 +240,10 @@ function paymentWebhook(mode, signatureSecret,merchant='trustkeyper') {
         // A callback alone cannot prove capture. The service fetches the payment
         // with the matching mode's keys and verifies the server-owned booking.
         await service(true).captureWebhookPayment(paymentId, mode, event.payload?.payment?.entity?.order_id ?? null,merchant);
+      } else if (event.event === 'payment.failed') {
+        // 3 Dec (Aman): iOS can't switch back from GPay/CRED/PhonePe by itself; this push
+        // lands on top of the UPI app and its tap brings the customer back to retry.
+        await service(true).paymentFailedNotice(event.payload?.payment?.entity, mode);
       } else if (event.event === 'refund.processed') {
         const refund = event.payload?.refund?.entity;
         if (!refund?.id) { response.status(400).send('Missing refund'); return; }
@@ -345,7 +349,7 @@ export const sendInboxPush = onDocumentCreated({document:'notifications/{notific
   const eligible=devices.docs.filter(d=>d.data().role===notice.role).slice(0,50);
   if(!eligible.length)return;
   try {
-    const result=await getMessaging().sendEachForMulticast({tokens:eligible.map(d=>d.data().token),notification:{title:notice.title,body:notice.body},data:{orderId:notice.orderId??'',role:notice.role},apns:{payload:{aps:delivery.sound?{sound:'default'}:{}}}});
+    const result=await getMessaging().sendEachForMulticast({tokens:eligible.map(d=>d.data().token),notification:{title:notice.title,body:notice.body},data:{orderId:notice.orderId??'',role:notice.role,...(notice.returnOnly?{returnOnly:'1'}:{})},apns:{payload:{aps:delivery.sound?{sound:'default'}:{}}}});
     const summary=pushResultSummary(result,eligible.length);
     for(const index of summary.invalidTokenIndexes)await eligible[index].ref.delete();
     if(summary.failed)logger.error('Push provider rejected deliveries; inbox entry retained',{

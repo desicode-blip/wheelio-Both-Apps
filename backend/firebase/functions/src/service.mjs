@@ -619,6 +619,25 @@ export class WashKrewService {
       for(const [ref,offer] of writes)tx.set(ref,offer);
     };
   }
+  /**
+   * 3 Dec (Aman): a UPI/card payment failed while the customer was in another app
+   * (GPay, CRED, PhonePe…). iOS can't bring WashKrew back by itself, so a push lands on
+   * top of that app: tapping it returns to the open checkout to try again. The booking
+   * itself is unchanged (still waiting for payment). One push per failed payment.
+   */
+  async paymentFailedNotice(payment, mode) {
+    if (typeof payment?.id !== 'string' || typeof payment?.order_id !== 'string') return false;
+    const orders = await this.db.collection('orders').where('razorpayOrderId', '==', payment.order_id).limit(1).get();
+    const doc = orders.docs[0], o = doc?.data();
+    if (!o || o.status !== 'pendingPayment' || o.paymentStatus === 'captured' || (mode && o.paymentMode && o.paymentMode !== mode)) return false;
+    const ref = this.db.doc(`notifications/${hash(`${payment.id}:paymentFailed`)}`);
+    return this.db.runTransaction(async tx => {
+      if ((await tx.get(ref)).exists) return false;
+      tx.create(ref, { recipientId: o.customerId, role: 'customer', kind: 'paymentFailed', category: 'payments', orderId: doc.id, returnOnly: true,
+        title: 'Payment didn’t go through', body: 'Tap to go back to WashKrew and try again.', read: false, createdAt: stamp() });
+      return true;
+    });
+  }
   async dispatch(bookingId) {
     const ref = this.db.doc(`orders/${id(bookingId)}`);
     await this.advanceWindow(ref);

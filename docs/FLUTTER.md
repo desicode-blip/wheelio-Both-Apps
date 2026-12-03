@@ -185,3 +185,20 @@ Phone notification delivery and a live payment require separate device acceptanc
   with a short celebration chime (`Device.celebrate()`, `washkrew_ui/lib/sounds/celebrate.wav`,
   generated in-house). App closed: the approval push now reads "You’re approved! Welcome to
   WashKrew" / "Congratulations! Open WashKrew Captain and go online…" (server, needs deploy).
+
+## Getting back from GPay / CRED / PhonePe after paying, 3 December 2026 (Aman)
+
+iOS does not let a UPI app switch back to the merchant app (Google: "Currently, iOS does
+not support switching back to the merchant app post payment"). Android's Razorpay SDK
+returns by itself. On iPhone the way back is one tap on a push that lands on top of the
+UPI app, for both outcomes:
+
+- **Success:** "Payment received · booking confirmed / Tap to go back to WashKrew…"
+  (13 Nov). On return the Pay screen shows "Confirming payment" and moves on by itself.
+- **Failure (new):** the Razorpay `payment.failed` webhook → `paymentFailedNotice` →
+  "Payment didn’t go through / Tap to go back to WashKrew and try again." One push per
+  failed payment, only while the booking still waits for payment. The booking is unchanged.
+- Both pushes carry `returnOnly`: tapping only brings WashKrew forward so the open checkout
+  carries on (after a cold start the booking opens as before).
+- **Needs:** Functions deploy, and the **`payment.failed`** event ticked on the live
+  WashKrew Razorpay webhook (Dashboard → Webhooks), next to `payment.captured`/`order.paid`.
