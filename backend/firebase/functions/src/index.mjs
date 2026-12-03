@@ -255,7 +255,7 @@ export const washkrewRazorpayLiveWebhook=paymentWebhook('live',washkrewWebhookSe
 
 export const captainCoverageChanged = onDocumentUpdated('captains/{captainId}',async event=>{
   const before=event.data.before.data(),after=event.data.after.data();
-  const keys=['approved','serviceArea','workingSlots','workingWindows','online','workStatus','jobLimit','paymentMode'];
+  const keys=['approved','serviceArea','workingSlots','workingDays','workingWindows','online','workStatus','jobLimit','paymentMode'];
   if(keys.every(k=>JSON.stringify(before[k]??null)===JSON.stringify(after[k]??null)))return;
   const backend=service(),cfg=await backend.config();if(!areaPolicy(cfg))return;
   await db.runTransaction(async tx=>signal(tx,backend));

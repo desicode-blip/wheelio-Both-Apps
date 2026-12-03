@@ -107,6 +107,20 @@ export function worksWindow(captain, window, notBeforeMinute = window.startHour 
   return !captain.workingWindows?.length || captain.workingWindows.some(w => w.startHour <= window.startHour && w.endHour >= window.endHour);
 }
 
+/** Days of the week a Captain works, Monday = 1 … Sunday = 7; null when invalid. */
+export function normalizeWorkingDays(days) {
+  if (!Array.isArray(days) || !days.length || days.length > 7 || days.some(d => !Number.isInteger(d) || d < 1 || d > 7) || new Set(days).size !== days.length) return null;
+  return [...days].sort((a, b) => a - b);
+}
+
+/** Whether the Captain works on this booking day (YYYY-MM-DD, IST). No saved days = every day. */
+export function worksDay(captain, day) {
+  const days = captain?.workingDays;
+  if (!Array.isArray(days) || !days.length || typeof day !== 'string') return true;
+  const [y, m, d] = day.split('-').map(Number), weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay() || 7;
+  return days.includes(weekday);
+}
+
 export function normalizeWorkingSlots(slots) {
   if (!Array.isArray(slots) || slots.length > 4 || slots.some(s =>
     !Number.isInteger(s?.startMinute) || !Number.isInteger(s?.endMinute) ||

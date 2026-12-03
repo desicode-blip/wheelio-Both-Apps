@@ -150,3 +150,21 @@ To retest on one iPhone or two devices:
 Firebase emulator tests observe the offer with two authenticated Firestore
 listeners and cover simultaneous claims, expiry, the wash lifecycle and settlement.
 Phone notification delivery and a live payment require separate device acceptance.
+
+## Captain working days and job alerts, 3 December 2026 (Aman)
+
+- **Working days.** Serving-area setup now has three steps: *Where will you work?* →
+  *Which days do you work?* (tick Monday–Sunday, at least one, "Select all") →
+  *When do you work?*. The hours screen shows the chosen days ("Mon, Wed · 2 days a week")
+  and tapping them goes back to change them. Saved with the area as `workingDays`
+  (Monday = 1 … Sunday = 7) through `saveCaptainServiceArea`.
+- **Server (needs deploy).** `saveCaptainArea` validates and stores `workingDays`;
+  `worksWindow` skips a Captain on a day outside them (availability, capacity, offers and
+  claim). No saved days means every day, so existing Captains are unchanged. A change
+  re-runs `captainCoverageChanged`. Test: `service.test.mjs` "working days".
+- **Full-screen offer anywhere.** With the app open, a new offer now opens the job alert
+  from any screen, not only Home or a main tab; it waits (banner only) during camera,
+  upload and sign-in steps or while an alert is already up.
+- **Deploy check (3 Dec).** The live Functions are still the 11 Nov version
+  (`identifyVehicle` returns 404), so the 14 Nov server work and Ajay's 2 Dec offer-delivery
+  fix are not live. Captain job offers and their push depend on that deploy.

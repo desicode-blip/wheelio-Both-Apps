@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {FieldValue} from 'firebase-admin/firestore';
 import {geohashForLocation,geohashQueryBounds} from 'geofire-common';
 import {validPosition,metresBetween} from './geography.mjs';
-import {normalizeWorkingSlots,windowTimes} from './booking-policy.mjs';
+import {normalizeWorkingSlots,normalizeWorkingDays,windowTimes} from './booking-policy.mjs';
 
 export const areaPolicy=cfg=>cfg?.coveragePolicy==='captainAreaV1';
 export const hasArea=c=>validPosition(c?.serviceArea?.center)&&Number.isFinite(c.serviceArea.radiusKm)&&c.serviceArea.radiusKm>=1&&c.serviceArea.radiusKm<=10;
@@ -39,11 +39,14 @@ export async function saveCaptainArea(service,auth,data){
   if(!validPosition(center)||!Number.isInteger(radiusKm)||radiusKm<1||radiusKm>10||label.length<2||label.length>120)fail('invalid-argument','Choose a map centre, area name and radius from 1 to 10 km.');
   const slots=normalizeWorkingSlots(data.workingSlots);
   if(slots===null)fail('invalid-argument','Choose your working hours.');
+  // 3 Dec (Aman): the days of the week a Captain works. Optional; none saved = every day.
+  const days=data.workingDays===undefined?undefined:normalizeWorkingDays(data.workingDays);
+  if(days===null)fail('invalid-argument','Choose the days you work.');
   const ref=service.db.doc(`captains/${uid}`);
   await service.db.runTransaction(async tx=>{
     const c=(await tx.get(ref)).data();
     if(!c||c.deletionStatus)fail('permission-denied','Complete your Captain account first.');
-    tx.update(ref,{serviceArea:{center:{latitude:center.latitude,longitude:center.longitude},radiusKm,label,geohash:geohashForLocation([center.latitude,center.longitude]),version:(c.serviceArea?.version??0)+1,updatedAt:FieldValue.serverTimestamp()},workingSlots:slots,areaPreference:{mode:'serviceArea'},updatedAt:FieldValue.serverTimestamp()});
+    tx.update(ref,{serviceArea:{center:{latitude:center.latitude,longitude:center.longitude},radiusKm,label,geohash:geohashForLocation([center.latitude,center.longitude]),version:(c.serviceArea?.version??0)+1,updatedAt:FieldValue.serverTimestamp()},workingSlots:slots,...(days?{workingDays:days}:{}),areaPreference:{mode:'serviceArea'},updatedAt:FieldValue.serverTimestamp()});
     signal(tx,service);
   });
   const saved=(await ref.get()).data().serviceArea;

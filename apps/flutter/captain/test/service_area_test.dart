@@ -44,4 +44,31 @@ void main(){
   expect(s.hasServiceArea,false);expect(tester.takeException(),isNull);
   await tester.pumpWidget(const SizedBox());s.dispose();r.dispose();
  });
+ testWidgets('3 Dec: working days come before the hours, and the hours screen links back to them',(tester)async{
+  tester.view.physicalSize=const Size(390,1400);tester.view.devicePixelRatio=1;
+  addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+  final s=LiveState()..liveCaptain={'serviceArea':{'center':{'latitude':17.4,'longitude':78.4},'radiusKm':3,'label':'My work area'}},r=WRouterC();
+  await tester.pumpWidget(CaptainScope(store:s,router:r,child:const MaterialApp(home:ServiceAreaScreen(setup:true))));
+  await tester.pump(const Duration(milliseconds:400));
+  await tester.tap(find.text('Yes, I’ll work here'));await tester.pump();
+  expect(find.text('Which days do you work?'),findsOneWidget);
+  for(final d in ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']){expect(find.text(d),findsOneWidget);}
+  // Nothing ticked yet: the next step waits.
+  expect(find.text('Choose at least 1 day'),findsOneWidget);
+  await tester.tap(find.text('Next: working hours'));await tester.pump();
+  expect(find.text('Which days do you work?'),findsOneWidget);
+  await tester.tap(find.text('Monday'));await tester.tap(find.text('Wednesday'));await tester.pump();
+  expect(find.text('2 days a week'),findsOneWidget);
+  await tester.tap(find.text('Next: working hours'));await tester.pump();
+  expect(find.text('When do you work?'),findsOneWidget);
+  expect(find.text('Mon, Wed'),findsOneWidget);expect(find.text('2 days a week'),findsOneWidget);
+  // Tapping the days goes straight back to change them.
+  await tester.tap(find.text('Mon, Wed'));await tester.pump();
+  expect(find.text('Which days do you work?'),findsOneWidget);
+  await tester.tap(find.text('Select all'));await tester.pump();
+  await tester.tap(find.text('Next: working hours'));await tester.pump();
+  expect(find.text('Every day'),findsOneWidget);expect(find.text('7 days a week'),findsOneWidget);
+  expect(tester.takeException(),isNull);
+  await tester.pumpWidget(const SizedBox());s.dispose();r.dispose();
+ });
 }

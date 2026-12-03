@@ -24,9 +24,16 @@ class _ServiceAreaScreenState extends State<ServiceAreaScreen> {
   }
   String label='',query='',token=_newToken();
   bool loaded = false, locating = false, searching = false, saving = false;
-  /// 14 Nov (Aman): two steps, like the Customer app's "Is your vehicle here?":
-  /// 0 = where you work (map, found by GPS as the screen opens), 1 = working hours.
+  /// 14 Nov (Aman): steps like the Customer app's "Is your vehicle here?":
+  /// 0 = where you work (map, found by GPS as the screen opens), 1 = working days
+  /// (3 Dec, Aman), 2 = working hours, which shows the chosen days and links back.
   int page = 0;
+  /// Days of the week, Monday = 1 … Sunday = 7.
+  Set<int> days = {};
+  static const _dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  static const _dayShort = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  String get _daysLabel => days.length == 7 ? 'Every day' : (days.toList()..sort()).map((d) => _dayShort[d - 1]).join(', ');
+  String get _daysCount => days.length == 1 ? '1 day a week' : '${days.length} days a week';
   /// Typing an area instead of GPS (or "Change" on the map).
   bool searchMode = false, locateFailed = false;
   String? error;
@@ -45,6 +52,7 @@ class _ServiceAreaScreenState extends State<ServiceAreaScreen> {
       radius = (a['radiusKm'] as num?)?.toInt() ?? 3;
       label = a['label'] as String? ?? '';
     }
+    days = {...store.workDays};
     slots = store.workSlots.isNotEmpty
         ? [...store.workSlots]
         : [
@@ -168,11 +176,13 @@ class _ServiceAreaScreenState extends State<ServiceAreaScreen> {
           for (final s in mergeSlots(slots))
             {'startMinute': s.$1, 'endMinute': s.$2},
         ],
+        'workingDays': (days.toList()..sort()),
       });
       if (!mounted) return;
       store.set(() {
         store.liveCaptain['serviceArea'] = result['serviceArea'];
         store.workSlots = mergeSlots(slots);
+        store.workDays = {...days};
         store.refreshKycSteps();
         store.toast = 'Serving area saved';
       });
@@ -199,24 +209,66 @@ class _ServiceAreaScreenState extends State<ServiceAreaScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => page == 1 ? _hours(context) : _where(context);
+  Widget build(BuildContext context) => switch (page) { 1 => _days(context), 2 => _hours(context), _ => _where(context) };
+
+  /// Step 2 (3 Dec, Aman): tick the days of the week, then the hours.
+  Widget _days(BuildContext context) => WScreen(
+    canvas: true,
+    gutter: WSpace.gutterCaptain,
+    header: WHeader(title: 'Working days', help: false, onBack: () => setState(() { page = 0; error = null; })),
+    footer: WFooter(
+      child: WButton('Next: working hours', size: ButtonSize.captain, enabled: days.isNotEmpty, onTap: () => setState(() { page = 2; error = null; })),
+    ),
+    children: [
+      const WTitle('Which days do you work?', top: 10),
+      const WBody('Tick every day you can take jobs. You choose your hours next.', top: 4, bottom: 16),
+      for (var d = 1; d <= 7; d++) ...[
+        WChip(_dayNames[d - 1], checkbox: true, fill: true, height: 64, selected: days.contains(d),
+            onTap: () => setState(() => days.contains(d) ? days.remove(d) : days.add(d))),
+        const SizedBox(height: 10),
+      ],
+      const SizedBox(height: 4),
+      Row(children: [
+        Expanded(child: WText(days.isEmpty ? 'Choose at least 1 day' : _daysCount, WType.bodyStrong, color: days.isEmpty ? WColor.secondary : WColor.primary)),
+        WLink(days.length == 7 ? 'Clear all' : 'Select all', onTap: () => setState(() => days = days.length == 7 ? {} : {1, 2, 3, 4, 5, 6, 7})),
+      ]),
+      const SizedBox(height: 24),
+    ],
+  );
 
   /// Step 2: working hours, then save.
   Widget _hours(BuildContext context) => WScreen(
     canvas: true,
     gutter: WSpace.gutterCaptain,
-    header: WHeader(title: 'Working hours', help: false, onBack: () => setState(() { page = 0; error = null; })),
+    header: WHeader(title: 'Working hours', help: false, onBack: () => setState(() { page = 1; error = null; })),
     footer: WFooter(
       child: WButton(
         saving ? 'Saving…' : widget.setup ? 'Save and continue' : 'Save serving area',
         size: ButtonSize.captain,
-        enabled: !saving && latitude != null && label.trim().length >= 2,
+        enabled: !saving && latitude != null && label.trim().length >= 2 && days.isNotEmpty,
         onTap: save,
       ),
     ),
     children: [
       const WTitle('When do you work?', top: 10),
       const WBody('Set the hours when customers can book you. Drag the sun and moon, or the slider.', top: 4, bottom: 12),
+      // The days chosen on the previous step; tap to go back and change them.
+      Pressable(
+        onTap: () => setState(() { page = 1; error = null; }),
+        child: WCard(
+          outlined: true,
+          child: Row(children: [
+            const WIconBox(WIcon.calendar, size: 44, radius: 10),
+            const SizedBox(width: 14),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              WText(_daysLabel, WType.title),
+              WText(_daysCount, WType.caption),
+            ])),
+            WLink('Change', onTap: () => setState(() { page = 1; error = null; })),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 16),
       WorkSlotsEditor(slots: slots, onChanged: (v) => setState(() => slots = v)),
       if (error != null)
         Padding(padding: const EdgeInsets.only(top: 16), child: WText(error!, WType.body, color: WColor.destructive)),

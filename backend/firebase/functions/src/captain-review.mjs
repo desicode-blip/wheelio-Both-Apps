@@ -48,7 +48,7 @@ export async function getCaptainApplication(service,auth,data){
   const history=await snapshot.ref.collection('applicationReviews').orderBy('createdAt','desc').limit(10).get();
   return {...summary(snapshot),workStatus:c.workStatus??null,online:c.online===true,
     coveragePolicy:cfg.coveragePolicy??null,serviceArea:c.serviceArea?{label:c.serviceArea.label,radiusKm:c.serviceArea.radiusKm}:null,requestedSocietyIds:c.requestedSocietyIds??[],societyIds:c.societyIds??[],societies:(cfg.societies??[]).filter(s=>s.active).map(s=>({id:s.id,name:s.name,area:s.area??''})),
-    payout:c.payout??(c.upi?{method:'upi',upi:c.upi}:null),workingSlots:c.workingSlots??null,workingWindows:c.workingWindows??[],photos,
+    payout:c.payout??(c.upi?{method:'upi',upi:c.upi}:null),workingSlots:c.workingSlots??null,workingDays:c.workingDays??null,workingWindows:c.workingWindows??[],photos,
     training:{enabled:cfg.training?.enabled===true||(cfg.training?.enabled!==false&&cfg.training?.required===true),required:cfg.training?.required===true,configured:!!cfg.training?.version,version:cfg.training?.version??null,
       completed:!!cfg.training?.version&&!!c.trainingCompletedAt&&c.trainingVersion===cfg.training.version,quizPassed:!!cfg.training?.version&&!!c.quizPassedAt&&c.trainingVersion===cfg.training.version},
     reviewReason:c.reviewReason??'',reviewIssues:c.reviewIssues??[],paymentModeConfigured:cfg.paymentMode??'test',

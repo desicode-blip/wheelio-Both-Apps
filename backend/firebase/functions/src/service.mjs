@@ -20,7 +20,7 @@ import {checkWashPhotos,photoFingerprint} from './wash-photo-review.mjs';
 import {photoAiChoice,setBookingPhotoAi,customerAllowsPhotoAi,AI_PHOTO_CONSENT_VERSION} from './ai-photo-consent.mjs';
 import {photoModeEnabled} from './photo-policy.mjs';
 import {listCaptainApplications,getCaptainApplication,reviewCaptainApplication,captainReviewEvidence} from './captain-review.mjs';
-import { walletPrice, cancellationPolicy, cancellationBenefit, requiresCancellationQuote, serviceFailureBenefit, worksWindow, normalizeWorkingSlots, windowTimes, normalizedAddress } from './booking-policy.mjs';
+import { walletPrice, cancellationPolicy, cancellationBenefit, requiresCancellationQuote, serviceFailureBenefit, worksWindow, worksDay, normalizeWorkingSlots, windowTimes, normalizedAddress } from './booking-policy.mjs';
 import {searchPlaces,selectPlace} from './place-search.mjs';
 import {bookingCareFields,offerCareFields,identifyVehicle,washTier,DEFAULT_WASH_PRICES} from './vehicle-care.mjs';
 import {monthlyPlan,planVisitOrders} from './monthly-plan.mjs';
@@ -77,6 +77,7 @@ export class WashKrewService {
   selectPlace(auth,data,context){return selectPlace(this,auth,data,context);}
   worksWindow(captain, window, day = window.day, wholeWindow = window.coveragePolicy === 'captainAreaV1') {
     const elapsed = (this.now() - Date.parse(`${day}T00:00:00+05:30`)) / 60000;
+    if (!worksDay(captain, day)) return false;
     return worksWindow(captain, window, elapsed, {wholeWindow});
   }
   startTraining(auth,data){return startTraining(this,auth,data);}

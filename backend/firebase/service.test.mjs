@@ -1256,6 +1256,20 @@ test('any confirmed home uses approved Captain radius and hours without society 
   assert.ok((await db.doc('availabilitySignals/current').get()).data().revision>=4);
   await assert.rejects(service.createBooking(customer,{...inside,vehiclePosition:{latitude:19,longitude:79}}),{code:'failed-precondition'});
 });
+test('3 Dec: working days limit which booking days a Captain is offered; none saved means every day',async()=>{
+  const center=await areaSetup(),inside=await areaInput('customer','days',center);
+  const weekday=new Date(`${inside.day}T00:00:00Z`).getUTCDay()||7,other=weekday%7+1;
+  const open=async()=>(await service.availability(customer,{societyId:inside.societyId,day:inside.day})).slots.find(w=>w.startHour===8).available;
+  assert.equal(await open(),true);
+  for(const uid of ['captain1','captain2'])await service.saveCaptainArea(auth(uid),{center,radiusKm:3,label:'Area',workingSlots:[{startMinute:4*60,endMinute:22*60}],workingDays:[other]});
+  assert.deepEqual((await db.doc('captains/captain1').get()).data().workingDays,[other]);
+  assert.equal(await open(),false);
+  await service.saveCaptainArea(auth('captain1'),{center,radiusKm:3,label:'Area',workingSlots:[{startMinute:4*60,endMinute:22*60}],workingDays:[other,weekday]});
+  assert.deepEqual((await db.doc('captains/captain1').get()).data().workingDays,[other,weekday].sort((a,b)=>a-b));
+  assert.equal(await open(),true);
+  for(const workingDays of [[],[0],[8],[1,1],'mon'])
+    await assert.rejects(service.saveCaptainArea(auth('captain1'),{center,radiusKm:3,label:'Area',workingSlots:[],workingDays}),{code:'invalid-argument'});
+});
 test('paid capacity is shared across different homes; another customer cannot oversell one Captain',async()=>{
   const center=await areaSetup();await db.doc('captains/captain2').update({approved:false});
   await service.register(auth('other'),{role:'customer',name:'QA Other'});

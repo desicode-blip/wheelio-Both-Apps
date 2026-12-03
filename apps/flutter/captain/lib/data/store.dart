@@ -461,6 +461,8 @@ class CaptainStore extends ChangeNotifier {
 
   /// "When I work": empty means any time. Only a preference for which jobs ring.
   List<WorkSlot> workSlots = [];
+  /// 3 Dec (Aman): days of the week the Captain works, Monday = 1 … Sunday = 7. Empty = not chosen yet (every day).
+  Set<int> workDays = {};
 
   /// "9 AM–10 AM, 1 PM–7 PM" or "Any time".
   String get workSlotsLabel => workSlots.isEmpty
@@ -859,6 +861,7 @@ class CaptainStore extends ChangeNotifier {
     workMode = WorkMode.all;
     chosenSocieties = {};
     workSlots = [];
+    workDays = {};
     kycFromJob = false;
     onlineAfterSignUp = false;
     noShowCancelled = false;
@@ -1296,7 +1299,7 @@ class CaptainStore extends ChangeNotifier {
     liveOrders.clear();liveOffers=[];liveEarnings=[];queue=[];_offerFeed.clear();offerOutcomes.clear();offerExpiry.clear();
     shots.clear();_evidenceVersions.clear();_evidenceUploads.clear();beforeDone={};afterDone={};
     _workflowOrderId=null;_shotJobId=null;ownerNoteHeard=false;kycFromJob=false;
-    workMode=WorkMode.all;radiusKm=3;chosenSocieties={};workPlace='';workSlots=[];
+    workMode=WorkMode.all;radiusKm=3;chosenSocieties={};workPlace='';workSlots=[];workDays={};
     _reviewStartedLocal=null;awaitingApproval=false;reviewNoticePending=false;workSetupLanding=false;chipGlow=false;
     levelDay=1;jobLimit=0;jobsToday=0;earnedToday=0;approvedToday=0;waitingToday=0;
     _preferenceSave?.cancel();_locationTimer?.cancel();_locationTimer=null;_sharingLocation=false;_presence.clear();
@@ -1406,6 +1409,7 @@ class CaptainStore extends ChangeNotifier {
         final windows = [for (final w in d['workingWindows'] as List? ?? []) ((w['startHour'] as num).toInt(), (w['endHour'] as num).toInt())]..sort((a, b) => a.$1.compareTo(b.$1));
         final mine = serverWindowsFor(workSlots);
         final same = windows.length == mine.length && [for (var i = 0; i < mine.length; i++) windows[i] == mine[i]].every((x) => x);
+        workDays = {for (final x in d['workingDays'] as List? ?? []) if (x is num && x >= 1 && x <= 7) x.toInt()};
         if (d['workingSlots'] is List) {
           workSlots = mergeSlots([for (final s in d['workingSlots']) ((s['startMinute'] as num).toInt(), (s['endMinute'] as num).toInt())]);
         } else if (!same) {
