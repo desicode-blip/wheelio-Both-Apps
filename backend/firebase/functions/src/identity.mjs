@@ -13,7 +13,7 @@ export async function beginIdentity(service,auth,data){
     if(!photoModeEnabled(cfg,o.paymentMode))fail('failed-precondition','Identity checks need operations setup for this booking mode.');
     if(o.identityStatus==='verified')return {verified:true};
     const recent=p?.captainId===uid&&now-(p.windowStartAt?.toMillis()??0)<3600000;
-    if(recent&&(p.attemptCount>=5||now-p.updatedAt.toMillis()<5000))fail('resource-exhausted','Please wait before another selfie attempt, or ask Help for a review.');
+    // 6 Dec (Aman): retakes are never blocked; the selfie is only kept as a record.
     const path=`identity/${uid}/${oid}/${session}.jpg`;
     tx.update(order.ref,{identityCaptureSession:session,identityCaptureExpiresAt:Timestamp.fromMillis(now+5*60000)});
     tx.set(ref,{orderId:oid,captainId:uid,session,path,status:'uploading',priorPaths:[...(p?.priorPaths??[]),...(p?.path?[p.path]:[])].slice(-128),attemptCount:recent?p.attemptCount+1:1,windowStartAt:recent?p.windowStartAt:Timestamp.fromMillis(now),updatedAt:Timestamp.fromMillis(now),expiresAt:Timestamp.fromMillis(now+24*3600000)});
