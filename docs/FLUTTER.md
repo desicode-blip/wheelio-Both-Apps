@@ -204,3 +204,17 @@ UPI app, for both outcomes:
   carries on (after a cold start the booking opens as before).
 - **Needs:** Functions deploy, and the **`payment.failed`** event ticked on the live
   WashKrew Razorpay webhook (Dashboard → Webhooks), next to `payment.captured`/`order.paid`.
+
+## Captain job selfie: recorded, not checked, 6 December 2026 (Aman)
+
+- **Quick check screen:** "Show your face" without the "Only to check it's you. Takes 2
+  seconds." line. The phone no longer rejects a photo for lighting or face size.
+- **Server (`identity.mjs` `verifyIdentity`, needs deploy):** no face comparison against
+  the onboarding selfie and no human review. The selfie only has to be a real uploaded
+  image; it is stored (`identityChecks/{order}` status `recorded`) and the job goes on
+  at once. It is kept as documentation until the booking's own retention (90 days after
+  the wash) and removed with account deletion. The admin "identity review" queue stays
+  for historical cases only.
+- **Privacy policy (`apps/website/public/privacy.html`):** the face-check section now says
+  job selfies are stored as a record, not compared or reviewed; retention table gains
+  "Captain job selfies · 90 days after the wash". Publish the website with the deploy.

@@ -111,20 +111,22 @@ test('eight-year financial cleanup holds unresolved work and removes settled rec
  assert.equal((await db.doc('payments/hold').get()).exists,true);
  assert.equal((await db.doc('refunds/pending').get()).exists,true);
 });
-test('a retired KYC reference requires a real human job-selfie review, never an invented face match',async()=>{
+test('6 Dec: a job selfie is recorded without comparison, even after the KYC reference is retired',async()=>{
  await db.doc('privateConfig/photoChecks').set({enabled:true,paymentModes:['test','live']});
  await db.doc('captains/worker').set({approved:true,kycMediaPurgedAt:ts(now-1000)});
  await db.doc('orders/job').set({captainId:'worker',status:'onTheWay',arrivedAt:ts(now-1000),paymentMode:'test',identityCaptureSession:'session',identityCaptureExpiresAt:ts(now+60000)});
  await db.doc('identityChecks/job').set({captainId:'worker',session:'session',path:'identity/worker/job/00000000-0000-4000-8000-000000000001.jpg',status:'uploading',expiresAt:ts(now+60000)});
- s.evidence.metadata=async()=>({contentType:'image/jpeg',size:100,generation:'1'});s.evidence.read=async()=>Buffer.from('test');
- s.photoChecks={compare:()=>{throw Error('A retired reference must not be used.');}};
+ s.evidence.metadata=async()=>({contentType:'image/jpeg',size:100,generation:'1'});
+ s.photoChecks={compare:()=>{throw Error('No face comparison any more.');}};
  const result=await s.verifyIdentity({uid:'worker',token:{phone_number:'+919999999999'}},{orderId:'job',session:'session'});
- assert.equal(result.verified,false);assert.equal(result.status,'review');
- assert.equal((await listIdentityReviews(s,reviewer)).checks.length,1);
- await assert.rejects(()=>reviewCaptainIdentity(s,{uid:'worker',token:{}},{orderId:'job',accept:true,reason:'Checked manually'}));
- await reviewCaptainIdentity(s,reviewer,{orderId:'job',accept:true,reason:'Personally verified the assigned Captain.'});
+ assert.equal(result.verified,true);assert.equal(result.status,'recorded');
+ assert.equal((await listIdentityReviews(s,reviewer)).checks.length,0);
  assert.equal((await db.doc('orders/job').get()).data().identityStatus,'verified');
- assert.equal((await db.doc('identityChecks/job').get()).data().reviewer,'review@example.com');
+ // A missing upload is still refused.
+ await db.doc('orders/job').update({identityStatus:'retake',identityCaptureSession:'session2',identityCaptureExpiresAt:ts(now+60000)});
+ await db.doc('identityChecks/job').set({captainId:'worker',session:'session2',path:'identity/worker/job/00000000-0000-4000-8000-000000000002.jpg',status:'uploading',expiresAt:ts(now+60000)});
+ s.evidence.metadata=async()=>null;
+ await assert.rejects(()=>s.verifyIdentity({uid:'worker',token:{phone_number:'+919999999999'}},{orderId:'job',session:'session2'}),{code:'failed-precondition'});
 });
 test('new bookings require the new disclosed rules, reject expired funds and reserve the oldest usable lot',async()=>{
  const cfg=JSON.parse(await readFile(new URL('./operations.test.json',import.meta.url)));

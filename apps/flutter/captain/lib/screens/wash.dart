@@ -171,15 +171,14 @@ class _FaceCheckScreenState extends State<FaceCheckScreen> {
           }
           final jobId=store.current.id;
           setState(() => checking = true);
-          // Compare the private capture to the approved Captain photo on the server.
+          // 6 Dec (Aman): the selfie is only saved as a record of who did the wash; no
+          // face check or review, so whatever photo is taken, the Captain carries on.
           if (store.isLive) {
             try {
               final image=await Device.pickImage(camera:true,front:true);
               if(image==null){if(mounted)setState(()=>checking=false);return;}
-              final issue=await checkPhotoQuality(image);
-              if(issue!=null)throw MediaAccessException(photoIssueMessage(issue));
               final result=await store.live!.verifyCaptainIdentity(jobId,image);
-              if(result['verified']!=true){store.set(()=>store.toast=result['message'] as String? ?? 'This check needs an operations review.');if(mounted)setState(()=>checking=false);return;}
+              if(result['verified']!=true){store.set(()=>store.toast=result['message'] as String? ?? 'The photo didn’t upload. Try again.');if(mounted)setState(()=>checking=false);return;}
             }catch(e){store.set(()=>store.toast=backendError(e));if(mounted)setState(()=>checking=false);return;}
           } else {
             await sleepMs(1200);
@@ -197,7 +196,6 @@ class _FaceCheckScreenState extends State<FaceCheckScreen> {
             captain: true,
             spinning: checking,
             title: store.t('Show your face', 'अपना चेहरा दिखाएं', 'మీ ముఖం చూపించండి'),
-            message: store.t('Only to check it’s you. Takes 2 seconds.', 'सिर्फ़ यह जाँचने के लिए कि आप ही हैं। 2 सेकंड लगेंगे।', 'అది మీరేనని చూడటానికి మాత్రమే. 2 సెకన్లు.'),
           ),
         ),
       ],

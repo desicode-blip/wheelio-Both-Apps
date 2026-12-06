@@ -454,19 +454,23 @@ test('unpublished training never reports completion and owner work restrictions 
   await service.scheduleIntro({captainId:'captain1',at:new Date(clock+3600000).toISOString()});
   assert.match((await db.doc('captains/captain1').get()).data().introCallLabel,/IST/);
 });
-test('per-job face checking is assignment-bound, server-verified and uncertain matches require human review',async()=>{
+test('6 Dec: the per-job selfie is assignment-bound, kept as a record and never compared or reviewed',async()=>{
   const ref=db.doc('orders/identity-test');await ref.set({captainId:'captain1',customerId:'customer',status:'onTheWay',arrivedAt:Timestamp.fromMillis(clock),slotStart:Timestamp.fromMillis(clock-1000),paymentMode:'test',evidence:Object.fromEntries([0,1,2,3].map(i=>[`before_${i}`,{path:`orders/identity-test/captain1/before_${i}.jpg`}]))});
   await db.doc('privateConfig/photoChecks').set({enabled:true,paymentMode:'test'});
-  const removed=[];service.evidence.read=async()=>Buffer.from('private-fixture');service.evidence.deletePrefix=async p=>removed.push(p);service.photoChecks={compare:async()=>({status:'review',score:.1,model:'local-test-stub'})};
+  const removed=[];service.evidence.deletePrefix=async p=>removed.push(p);service.photoChecks={compare:async()=>{throw Error('No face comparison any more.');}};
   await assert.rejects(service.beginIdentity(customer,{orderId:ref.id}),{code:'permission-denied'});
   await assert.rejects(service.progress(auth('captain1'),{orderId:ref.id,action:'start'}),{code:'failed-precondition'});
   const attempt=await service.beginIdentity(auth('captain1'),{orderId:ref.id});
   await assert.rejects(service.verifyIdentity(auth('captain2'),{orderId:ref.id,session:attempt.session}),{code:'permission-denied'});
-  assert.equal((await service.verifyIdentity(auth('captain1'),{orderId:ref.id,session:attempt.session})).verified,false);
-  await assert.rejects(service.progress(auth('captain1'),{orderId:ref.id,action:'start'}),{code:'failed-precondition'});
-  await service.reviewIdentity({orderId:ref.id,accept:true,reason:'Human fixture review'});
+  const result=await service.verifyIdentity(auth('captain1'),{orderId:ref.id,session:attempt.session});
+  assert.equal(result.verified,true);assert.equal(result.status,'recorded');
+  assert.equal((await db.doc(`identityChecks/${ref.id}`).get()).data().status,'recorded');
   await service.progress(auth('captain1'),{orderId:ref.id,action:'start'});assert.equal((await ref.get()).data().status,'washing');
-  clock+=24*3600000+1;await service.cleanupIdentityChecks();assert.equal((await db.doc(`identityChecks/${ref.id}`).get()).exists,false);assert.ok(removed.includes(attempt.path));
+  // Kept as documentation past the old 24-hour cleanup, then removed with the booking's evidence.
+  clock+=24*3600000+1;await service.cleanupIdentityChecks();
+  assert.equal((await db.doc(`identityChecks/${ref.id}`).get()).exists,true);assert.equal(removed.includes(attempt.path),false);
+  clock+=91*86400000;await service.cleanupIdentityChecks();
+  assert.equal((await db.doc(`identityChecks/${ref.id}`).get()).exists,false);assert.ok(removed.includes(attempt.path));
 });
 test('post-payment AI toggle defaults off, is Customer-only and rejects stale ON replays',async()=>{
   const b=await service.createBooking(customer,input('ai-toggle')),ref=db.doc(`orders/${b.bookingId}`);
@@ -641,7 +645,7 @@ test('live checkout through Customer approval enforces private identity and phot
   const earning=(await db.doc(`earnings/${b.bookingId}`).get()).data();assert.equal(earning.status,'approved');assert.equal(earning.paymentMode,'live');
   const old=db.doc('orders/historical-photo-job');await old.set({captainId:'captain2',status:'onTheWay',arrivedAt:Timestamp.fromMillis(clock),paymentMode:'test'});
   const previous=await service.beginIdentity(auth('captain2'),{orderId:old.id});assert.equal((await service.verifyIdentity(auth('captain2'),{orderId:old.id,session:previous.session})).verified,true);
-  assert.deepEqual(calls,{compare:2,quality:8,review:1});
+  assert.deepEqual(calls,{compare:0,quality:8,review:1}); // 6 Dec: job selfies are recorded, never compared
 });
 
 test('enabled photo processing cannot be bypassed by another booking mode or malformed explicit modes',async()=>{
