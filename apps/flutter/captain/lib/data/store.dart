@@ -1729,6 +1729,8 @@ class CaptainStore extends ChangeNotifier {
     final side=int.tryParse(key.split('_').last)??0,after=key.startsWith('after');
     _evidenceUploads.add('$jobId/$key',bytes,() async {
       if(liveUid!=account||_disposed)throw StateError('This account changed. Reopen the job.');
+      // The server takes after photos only once the wash has started.
+      if(after)await _stepsSent(jobId,const ['arrived','start']);
       await live!.uploadEvidence(orderId:jobId,after:after,side:side,bytes:bytes);
     });
   }
@@ -1746,9 +1748,18 @@ class CaptainStore extends ChangeNotifier {
     if(_evidenceUploads.entries[key]?.pending!=null)return;
     _evidenceUploads.add(key,bytes,() async {
       if(liveUid!=account||_disposed)throw StateError('This account changed. Reopen the job.');
+      // The server takes the selfie only after arrival.
+      await _stepsSent(jobId,const ['arrived']);
       final result=await live!.verifyCaptainIdentity(jobId,bytes);
       if(result['verified']!=true)throw StateError(result['message'] as String? ?? 'The photo didn’t upload. Try again.');
     });
+  }
+
+  /// Waits while any of these steps for the job are still to be sent.
+  Future<void> _stepsSent(String jobId,List<String> actions) async {
+    while(!_disposed&&stepQueue.steps.any((st)=>st.jobId==jobId&&actions.contains(st.action))){
+      await Future<void>.delayed(const Duration(milliseconds:700));
+    }
   }
 
   /// Local, not-yet-confirmed changes laid over the server's copy of each job.
@@ -1788,9 +1799,15 @@ class CaptainStore extends ChangeNotifier {
     for(final k in keys){
       final e=_evidenceUploads.entries['${st.jobId}/$k'];
       if(e==null)continue;
-      if(e.state==EvidenceSendState.failed)throw StateError('A photo could not be sent. Open the job and retake it.');
-      await e.pending;
-      if(e.state==EvidenceSendState.failed)throw e.error??StateError('A photo could not be sent.');
+      if(e.state!=EvidenceSendState.failed)await e.pending;
+      if(e.state!=EvidenceSendState.failed)continue;
+      // 6 Dec: the selfie is only a record. If it didn't go through, the step still goes
+      // to the server, which decides whether it needs one.
+      if(k=='identity')continue;
+      // Say which photo and the server's own reason, so it can be retaken.
+      final side=int.tryParse(k.split('_').last)??0,stage=k.startsWith('after')?'After':'Before';
+      final reason=e.error==null?'it didn’t upload':(e.error is StateError?(e.error as StateError).message:backendError(e.error!));
+      throw StateError('$stage photo (${const ['Front','Back','Left','Right'][side]}) wasn’t accepted: $reason Retake it to continue.');
     }
     if(st.checkFirst){
       final r=await live!.reviewWashPhotos(st.jobId,aiAllowed:true);

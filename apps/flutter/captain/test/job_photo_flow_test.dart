@@ -42,19 +42,17 @@ void main(){
  setUpAll(()async{
    final loader=FontLoader('packages/washkrew_ui/Roboto')..addFont(rootBundle.load('packages/washkrew_ui/lib/fonts/Roboto-Regular.ttf'));await loader.load();
  });
- for(final checkAi in [false,true]){
-   testWidgets('Captain chooses AI or direct send without a permission popup: $checkAi',(tester)async{
-     final store=PhotoFixture()..afterDone={0,1,2,3}..customerPermission=true,router=WRouterC();
-     await show(tester,store,router,const JobPhotosScreen(after:true));
-     await tester.tap(find.text(checkAi?'Check with AI':'Send without AI'));await tester.pump();
-     expect(find.text('Allow Google AI photo check?'),findsNothing);
-     expect(store.reviews,checkAi?1:0);
-     if(checkAi){expect(store.sentDecision,true);store.review.complete([]);await tester.pump();}
-     expect(store.finishes,1);expect(store.skipped,!checkAi);
-     store.finish.complete();await tester.pumpAndSettle();expect(router.last?.n,N.uploading);
-     await tester.pumpWidget(const SizedBox());store.dispose();router.dispose();
-   });
- }
+ // 6 Dec (Aman): one 'Submit photos' button; photos go straight to the owner, no AI choice.
+ testWidgets('one Submit photos button sends directly, without any AI step or popup',(tester)async{
+   final store=PhotoFixture()..afterDone={0,1,2,3}..customerPermission=true,router=WRouterC();
+   await show(tester,store,router,const JobPhotosScreen(after:true));
+   expect(find.text('Check with AI'),findsNothing);expect(find.text('Send without AI'),findsNothing);
+   await tester.tap(find.text('Submit photos'));await tester.pump();
+   expect(find.text('Allow Google AI photo check?'),findsNothing);
+   expect(store.reviews,0);expect(store.finishes,1);expect(store.skipped,true);
+   store.finish.complete();await tester.pumpAndSettle();expect(router.last?.n,N.uploading);
+   await tester.pumpWidget(const SizedBox());store.dispose();router.dispose();
+ });
  testWidgets('shutter advances the side without stopping/reopening camera or waiting for upload',(tester)async{
    final store=PhotoFixture(),router=WRouterC(),camera=CaptureFixture();
    await show(tester,store,router,JobCameraScreen(after:false,side:0,cameraController:camera));
@@ -74,7 +72,7 @@ void main(){
    final store=PhotoFixture()..afterDone={0,1,2,3},router=WRouterC();
    await show(tester,store,router,const JobPhotosScreen(after:true));
    expect(find.text('Check with AI'),findsNothing);expect(find.text('Send without AI'),findsNothing);
-   await tester.tap(find.text('Send photos'));await tester.pump();
+   await tester.tap(find.text('Submit photos'));await tester.pump();
    expect(store.reviews,0);expect(store.finishes,1);expect(store.skipped,true);
    await tester.tap(find.byType(WButton),warnIfMissed:false);expect(store.finishes,1);
    store.finish.complete();await tester.pump();expect(router.last?.n,N.uploading);

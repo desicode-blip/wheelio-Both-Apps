@@ -261,13 +261,9 @@ class _JobPhotosScreenState extends State<JobPhotosScreen> {
       header: WHeader(title: store.current.plate),
       footer: WFooter(
         child: after
-            ? Column(mainAxisSize:MainAxisSize.min,children:[
-                WButton(store.isLive?(store.customerAllowsPhotoAi?store.t('Check with AI','AI से जाँचें','AI తో తనిఖీ చేయండి'):store.t('Send photos','फ़ोटो भेजें','ఫోటోలు పంపండి')):store.t('Check photos','फ़ोटो जाँचें','ఫోటోలు తనిఖీ చేయండి'),size:ButtonSize.captain,loading:busy,enabled:done.length==4&&!busy,onTap:()=>_send(checkAi:!store.isLive||store.customerAllowsPhotoAi)),
-                if(store.isLive&&store.customerAllowsPhotoAi)...[
-                  const SizedBox(height:10),
-                  WButton(store.t('Send without AI','AI के बिना भेजें','AI లేకుండా పంపండి'),kind:ButtonKind.outline,size:ButtonSize.captain,enabled:done.length==4&&!busy,onTap:()=>_send(checkAi:false)),
-                ],
-              ])
+            // 6 Dec (Aman): one button. The photos go straight to the owner; the Captain
+            // doesn't choose (or need to know) whether any automatic check runs.
+            ? WButton(store.t('Submit photos','फ़ोटो जमा करें','ఫోటోలు సమర్పించండి'),size:ButtonSize.captain,loading:busy,enabled:done.length==4&&!busy,onTap:()=>_send(checkAi:!store.isLive))
             : WButton(store.t('Next', 'आगे', 'తదుపరి'), size: ButtonSize.captain, loading:busy, enabled: done.length == 4&&!busy, onTap: () async {
                 if(busy)return;
                 setState(()=>busy=true);
