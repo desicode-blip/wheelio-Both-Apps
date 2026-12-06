@@ -84,6 +84,44 @@ class Device {
     }
   }
 
+  /// 6 Dec 2026 (Aman): the loud job ringtone while a new-job alert is on screen.
+  /// It repeats until [stopJobRing] (or 45 s), plays even with the silent switch on while
+  /// the app is open, and uses full volume for [loud], about 60 % otherwise.
+  static AudioPlayer? _ring;
+  static Timer? _ringCap;
+  static Future<void> startJobRing({bool loud = true}) async {
+    if (kIsWeb) {
+      impl.ding();
+      return;
+    }
+    if (_ring != null) return;
+    try {
+      final player = AudioPlayer()..audioCache = AudioCache(prefix: '');
+      _ring = player;
+      await player.setAudioContext(AudioContext(
+        iOS: AudioContextIOS(category: AVAudioSessionCategory.playback, options: const {AVAudioSessionOptions.duckOthers}),
+        android: const AudioContextAndroid(contentType: AndroidContentType.sonification, usageType: AndroidUsageType.notificationRingtone, audioFocus: AndroidAudioFocus.gainTransientMayDuck),
+      ));
+      await player.setReleaseMode(ReleaseMode.loop);
+      if (!identical(_ring, player)) return player.dispose();
+      await player.play(AssetSource('packages/washkrew_ui/lib/sounds/job_alert.wav'), volume: loud ? 1.0 : 0.6);
+      _ringCap?.cancel();
+      _ringCap = Timer(const Duration(seconds: 45), stopJobRing);
+    } catch (_) {
+      _ring = null;
+      SystemSound.play(SystemSoundType.alert);
+    }
+  }
+
+  static void stopJobRing() {
+    _ringCap?.cancel();
+    _ringCap = null;
+    final player = _ring;
+    _ring = null;
+    if (player == null) return;
+    player.stop().catchError((Object _) {}).whenComplete(player.dispose);
+  }
+
   static void buzz([bool strong = false]) =>
       strong ? HapticFeedback.heavyImpact() : HapticFeedback.lightImpact();
 

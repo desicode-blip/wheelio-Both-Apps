@@ -241,14 +241,14 @@ class _MonthlyJobAlertScreenState extends State<MonthlyJobAlertScreen> {
       if (!mounted) return;
       if (offer == null) return context.router.pop();
       if (widget.fromList) return;
-      Device.ding();
-      Device.buzz(true);
+      context.store.ringJob();
       _tick = Timer.periodic(const Duration(seconds: 1), (_) => mounted ? setState(() {}) : null);
     });
   }
 
   @override
   void dispose() {
+    Device.stopJobRing();
     _tick?.cancel();
     super.dispose();
   }

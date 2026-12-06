@@ -1246,10 +1246,7 @@ class _JobAlertScreenState extends State<JobAlertScreen> {
   bool _isMissed(_Offer o) => _left(o) <= 0 || (context.store.isLive && context.store.offerOutcomes[o.job.id] != 'pending');
   bool get _topMissed => offers.isNotEmpty && _isMissed(offers.first);
 
-  void _nudge() {
-    Device.ding();
-    Device.buzz(true);
-  }
+  void _nudge() => context.store.ringJob();
 
   @override
   void initState() {
@@ -1357,6 +1354,7 @@ class _JobAlertScreenState extends State<JobAlertScreen> {
 
   @override
   void dispose() {
+    Device.stopJobRing();
     _tick?.cancel();
     for (final t in _timers) {
       t.cancel();
@@ -1365,6 +1363,7 @@ class _JobAlertScreenState extends State<JobAlertScreen> {
   }
 
   void _leave() {
+    Device.stopJobRing();
     if (handled) return;
     handled = true;
     context.router.home();
@@ -1447,6 +1446,7 @@ class _JobAlertScreenState extends State<JobAlertScreen> {
 
   /// Accept: the job moves to Home (today's jobs) and the next offer shows.
   void _accept() {
+    Device.stopJobRing();
     final store = context.store, router = context.router;
     if (handled || claiming || offers.isEmpty || _topMissed) return;
     final top = offers.first;

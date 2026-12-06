@@ -231,6 +231,22 @@ class WNotificationSettingsScreen extends StatelessWidget {
               ),
             ]),
           ),
+          // 6 Dec (Aman): how loud new jobs ring. Loud from sign-up; tap to hear it.
+          Padding(padding: const EdgeInsets.only(top: 22, bottom: 8), child: WText(store.t('Job alert sound', 'नए काम की आवाज़', 'కొత్త పని శబ్దం'), WType.label)),
+          Row(children: [
+            for (final (value, label) in [('loud', store.t('Loud', 'तेज़', 'గట్టిగా')), ('normal', store.t('Normal', 'सामान्य', 'సాధారణం')), ('off', store.t('Off', 'बंद', 'ఆఫ్'))]) ...[
+              Expanded(child: WChip(label, fill: true, height: 52, selected: prefs.jobAlertSound == value, onTap: () {
+                store.set(() => prefs.jobAlertSound = value);
+                Device.stopJobRing();
+                if (value != 'off') {
+                  Device.startJobRing(loud: value == 'loud');
+                  Future<void>.delayed(const Duration(seconds: 3), Device.stopJobRing);
+                }
+              })),
+              if (value != 'off') const SizedBox(width: 8),
+            ],
+          ]),
+          Padding(padding: const EdgeInsets.only(top: 6), child: WText(store.t('Rings until you answer, even on silent while the app is open. With the app closed, it follows your phone’s volume.', 'जवाब देने तक बजता है; ऐप खुला हो तो साइलेंट पर भी। ऐप बंद हो तो फ़ोन की आवाज़ के हिसाब से।', 'మీరు స్పందించే వరకు మోగుతుంది; యాప్ తెరిచి ఉంటే సైలెంట్‌లో కూడా. యాప్ మూసి ఉంటే ఫోన్ వాల్యూమ్ ప్రకారం.'), WType.caption)),
           if (store.systemPermission == Permission.denied && on)
             Padding(
               padding: const EdgeInsets.only(top: 12),

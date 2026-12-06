@@ -316,6 +316,8 @@ class WNotif {
 
 class WNotifPrefs {
   bool soundOn = true;
+  /// 6 Dec (Aman): new-job ringtone: 'loud' (default from sign-up), 'normal' or 'off'.
+  String jobAlertSound = 'loud';
   DateTime? mutedUntil;
   bool quietHours = false;
   Set<WNotifCategory> off = {};
@@ -1239,7 +1241,7 @@ class CaptainStore extends ChangeNotifier {
   String? _profilePhotoPath, _workflowOrderId, _shotJobId;
   final Map<String,String> _evidenceVersions = {};
 
-  Map<String,dynamic> _preferences()=>{'role':'captain','enabled':notificationsOn,'soundOn':notifPrefs.soundOn,'quietHours':notifPrefs.quietHours,'mutedUntil':notifPrefs.mutedUntil?.millisecondsSinceEpoch,'offCategories':[for(final c in notifPrefs.off) if(c!=WNotifCategory.account)c.name]};
+  Map<String,dynamic> _preferences()=>{'role':'captain','enabled':notificationsOn,'soundOn':notifPrefs.soundOn,'quietHours':notifPrefs.quietHours,'mutedUntil':notifPrefs.mutedUntil?.millisecondsSinceEpoch,'offCategories':[for(final c in notifPrefs.off) if(c!=WNotifCategory.account)c.name],'jobAlertSound':notifPrefs.jobAlertSound};
   void _savePreferences(){
     if(!isLive||liveUid.isEmpty)return;
     final account=liveUid,generation=_accountGeneration,value=_preferences();
@@ -1374,7 +1376,7 @@ class CaptainStore extends ChangeNotifier {
       _savedPushPreference = d['captainPushEnabled'] as bool?;
       if(!_accountActive){_accountActive=true;unawaited(syncCaptainAlerts().catchError((Object _) {}));_bindCaptainData(uid,generation);}
       notificationsOn=d['captainPushEnabled']==true;
-      if(p is Map){notifPrefs.soundOn=p['soundOn']!=false;notifPrefs.quietHours=p['quietHours']==true;notifPrefs.mutedUntil=p['mutedUntil'] is num?DateTime.fromMillisecondsSinceEpoch((p['mutedUntil'] as num).toInt()):null;notifPrefs.off={for(final c in WNotifCategory.values)if(c!=WNotifCategory.account&&(p['offCategories'] as List? ?? []).contains(c.name))c};}
+      if(p is Map){notifPrefs.soundOn=p['soundOn']!=false;notifPrefs.jobAlertSound=['loud','normal','off'].contains(p['jobAlertSound'])?p['jobAlertSound'] as String:'loud';notifPrefs.quietHours=p['quietHours']==true;notifPrefs.mutedUntil=p['mutedUntil'] is num?DateTime.fromMillisecondsSinceEpoch((p['mutedUntil'] as num).toInt()):null;notifPrefs.off={for(final c in WNotifCategory.values)if(c!=WNotifCategory.account&&(p['offCategories'] as List? ?? []).contains(c.name))c};}
       final path=d['captainPhotoPath'] as String?;
       if(path!=_profilePhotoPath){_profilePhotoPath=path;if(path==null) {
         profilePhoto=null;
@@ -1766,6 +1768,14 @@ class CaptainStore extends ChangeNotifier {
     if(liveOrders[id]!=null){liveOrders[id]!['photoReview']={...liveOrders[id]!['photoReview'] as Map? ?? {},'status':result['status'],'issues':result['issues']??[]};changed();}
     return result['issues'] as List? ?? [];
   });
+  /// 6 Dec (Aman): a new job rings with the loud WashKrew tone (or Normal / Off) and a
+  /// strong vibration, until the alert is answered.
+  void ringJob() {
+    Device.buzz(true);
+    final tone = notifPrefs.jobAlertSound;
+    if (tone != 'off') Device.startJobRing(loud: tone == 'loud');
+  }
+
   /// 6 Dec (Aman): jobs the Captain chose to start before their window (after the warning).
   final Set<String> earlyOk = {};
   bool _opened(Map<String, dynamic> o) => o['arrivedAt'] != null || o['startedEarly'] == true || earlyOk.contains(o['id']);
