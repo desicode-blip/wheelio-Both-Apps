@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'offer_feed.dart';
+import 'offline_work.dart';
 import 'presence.dart';
 import 'evidence_uploads.dart';
 import 'job_resume.dart';
@@ -807,7 +808,7 @@ class CaptainStore extends ChangeNotifier {
     await _call(()async{
       final account=liveUid,order=await live!.readAssignedOrder(id);
       if(_disposed||liveUid!=account||order==null||order['captainId']!=account)return;
-      liveOrders[id]={...order,'id':id};_rebuildQueue();changed();
+      liveOrders[id]=_withLocal({...order,'id':id});_rebuildQueue();changed();
     });
   }
   void startJob(String id) {
@@ -1315,7 +1316,7 @@ class CaptainStore extends ChangeNotifier {
     steps={};testSkipped.clear();videosWatched=0;notifications=[];liveBanner=null;notifPrefs=WNotifPrefs();notificationsOn=false;
     _readNotifs.clear();_unreadNotifs.clear();_deletedNotifs.clear();_inboxLoaded=false;
     liveOrders.clear();liveOffers=[];liveEarnings=[];queue=[];_offerFeed.clear();offerOutcomes.clear();offerExpiry.clear();
-    shots.clear();_evidenceVersions.clear();_evidenceUploads.clear();beforeDone={};afterDone={};
+    shots.clear();_evidenceVersions.clear();_evidenceUploads.clear();stepQueue.steps.clear();_offlineRestoredFor=null;_disk=null;stepQueue.disk=null;beforeDone={};afterDone={};
     _workflowOrderId=null;_shotJobId=null;ownerNoteHeard=false;kycFromJob=false;
     workMode=WorkMode.all;radiusKm=3;chosenSocieties={};workPlace='';workSlots=[];workDays={};
     _reviewStartedLocal=null;awaitingApproval=false;reviewNoticePending=false;justSubmitted=false;resumeOnboarding=false;workSetupLanding=false;chipGlow=false;
@@ -1344,7 +1345,7 @@ class CaptainStore extends ChangeNotifier {
     liveLoaded = uid.isEmpty;
     liveOrdersLoaded = uid.isEmpty;
     liveCaptain = {};
-    _workflowOrderId=null; _shotJobId=null; _evidenceVersions.clear(); shots.clear();_evidenceUploads.clear();
+    _workflowOrderId=null; _shotJobId=null; _evidenceVersions.clear(); shots.clear();_evidenceUploads.clear();stepQueue.steps.clear();_offlineRestoredFor=null;_disk=null;stepQueue.disk=null;
     _sharingLocation=false;_locationTimer?.cancel();_locationTimer=null;
     profilePhoto=null;_profilePhotoPath=null;_preferenceSave?.cancel();
     _readNotifs.clear();_unreadNotifs.clear();_deletedNotifs.clear();
@@ -1480,8 +1481,9 @@ class CaptainStore extends ChangeNotifier {
     if(_disposed||liveUid!=account)return;
     if(!fromCache)liveOrdersLoaded=true;
     final previousId=current.id,previousStatus=liveOrders[current.id]?['status'];
-    liveOrders..clear()..addAll({for(final order in orders)order['id'] as String:order});
+    liveOrders..clear()..addAll({for(final order in orders)order['id'] as String:_withLocal(order)});
     _rebuildQueue();_applyEarnings();
+    if(!fromCache&&_offlineRestoredFor!=account)unawaited(_restoreOffline(account));
     if(['onTheWay','washing'].contains(previousStatus)&&liveOrders[previousId]?['status']=='cancelled'){
       _workflowOrderId=previousId;
       noShowCancelled=liveOrders[previousId]?['cancellationReason']=='slotExpired';noShowPlate=liveOrders[previousId]?['plate']??'';
@@ -1559,7 +1561,7 @@ class CaptainStore extends ChangeNotifier {
     var here = at(from);
     while (left.isNotEmpty) {
       final first = left.first, closes = t(first, 'slotEnd');
-      final overlap = left.where((o) => t(o, 'slotStart').isBefore(closes)).toList();
+      final overlap = left.where((o) => identical(o, first) || t(o, 'slotStart').isBefore(closes)).toList();
       overlap.sort((a, b) => gap(here, at(a['coverageLocation'] ?? a['vehiclePosition'])).compareTo(gap(here, at(b['coverageLocation'] ?? b['vehiclePosition']))));
       final next = overlap.first;
       out.add(next);
@@ -1703,17 +1705,124 @@ class CaptainStore extends ChangeNotifier {
 
   /// Live: photos taken on this phone for the current job, shown in the designed photo boxes.
   final Map<String, Uint8List> shots = {};
-  late final _evidenceUploads=EvidenceUploads((){if(!_disposed)changed();});
+  late final _evidenceUploads=EvidenceUploads((){if(!_disposed)changed();},autoRetry:isNetworkError,onDone:(k){unawaited(_disk?.dropCapture(k));});
+  /// 6 Dec (Aman): job steps saved on the phone and sent in order (offline_work.dart).
+  late final stepQueue=StepQueue(send:_sendStep,changed:(){if(!_disposed){_reapplyLocal();changed();}},onRefused:_stepRefused);
+  OfflineDisk? _disk;
+  String? _offlineRestoredFor;
+  /// No network right now: something is waiting to be sent.
+  bool get offline=>stepQueue.waitingForNetwork||_evidenceUploads.entries.values.any((e)=>e.waiting&&e.state==EvidenceSendState.uploading);
+  /// Steps or photos still to send.
+  bool get syncPending=>stepQueue.steps.isNotEmpty||_evidenceUploads.entries.values.any((e)=>e.state==EvidenceSendState.uploading);
+  void Function(String orderId,String message)? onStepRefused;
   EvidenceSendState? evidenceSendState(bool after,int side)=>_evidenceUploads.entries['${current.id}/${after?'after':'before'}_$side']?.state;
   void queueEvidence({required bool after,required int side,required Uint8List bytes}){
     final jobId=current.id,account=liveUid,key='${after?'after':'before'}_$side';
     if(jobId.isEmpty)throw StateError('Open your assigned job first.');
     shots[key]=bytes;
     (after?afterDone:beforeDone).add(side);
+    _addEvidence(account,jobId,key,bytes);
+    unawaited(_disk?.saveCapture('$jobId/$key',bytes));
+    _reapplyLocal();
+  }
+  void _addEvidence(String account,String jobId,String key,Uint8List bytes){
+    final side=int.tryParse(key.split('_').last)??0,after=key.startsWith('after');
     _evidenceUploads.add('$jobId/$key',bytes,() async {
       if(liveUid!=account||_disposed)throw StateError('This account changed. Reopen the job.');
       await live!.uploadEvidence(orderId:jobId,after:after,side:side,bytes:bytes);
     });
+  }
+  /// 6 Dec (Aman): the job selfie is kept and sent in the background; the Captain
+  /// goes straight on to the before photos.
+  void queueIdentity(Uint8List bytes){
+    final jobId=current.id,account=liveUid;
+    if(jobId.isEmpty)throw StateError('Open your assigned job first.');
+    _addIdentity(account,jobId,bytes);
+    unawaited(_disk?.saveCapture('$jobId/identity',bytes));
+    _reapplyLocal();changed();
+  }
+  void _addIdentity(String account,String jobId,Uint8List bytes){
+    final key='$jobId/identity';
+    if(_evidenceUploads.entries[key]?.pending!=null)return;
+    _evidenceUploads.add(key,bytes,() async {
+      if(liveUid!=account||_disposed)throw StateError('This account changed. Reopen the job.');
+      final result=await live!.verifyCaptainIdentity(jobId,bytes);
+      if(result['verified']!=true)throw StateError(result['message'] as String? ?? 'The photo didn’t upload. Try again.');
+    });
+  }
+
+  /// Local, not-yet-confirmed changes laid over the server's copy of each job.
+  Map<String,dynamic> _withLocal(Map<String,dynamic> o){
+    final id=o['id'] as String?;
+    if(id==null)return o;
+    var out=o;
+    Map<String,dynamic> w()=>identical(out,o)?(out={...o}):out;
+    bool queued(String key){final e=_evidenceUploads.entries['$id/$key'];return e!=null&&e.state!=EvidenceSendState.failed;}
+    if(queued('identity')&&o['identityStatus']!='verified')w()['identityStatus']='verified';
+    for(final stage in const ['before','after']){
+      for(var i=0;i<4;i++){
+        final k='${stage}_$i',evidence=o['evidence'] as Map?;
+        if(queued(k)&&evidence?[k]==null){final m=w();m['evidence']={...(m['evidence'] as Map? ?? {}),k:{'path':'local'}};}
+      }
+    }
+    for(final st in stepQueue.steps.where((s)=>s.jobId==id)){
+      switch(st.action){
+        case 'arrived': if(o['arrivedAt']==null)w()['arrivedAt']=_LocalTime(st.tappedAt);
+        case 'noteHeard': w()['noteHeard']=true;
+        case 'start': if(o['status']=='onTheWay'){w()['status']='washing';w()['startedAt']=_LocalTime(st.tappedAt);}
+        case 'finish': if(o['status']=='washing'||out['status']=='washing')w()['status']='photosReady';
+      }
+    }
+    return out;
+  }
+  void _reapplyLocal(){
+    if(!isLive)return;
+    for(final id in liveOrders.keys.toList()){liveOrders[id]=_withLocal(liveOrders[id]!);}
+    _rebuildQueue();
+  }
+  Future<void> _sendStep(PendingStep st) async {
+    final account=liveUid;
+    if(_disposed||account.isEmpty)throw StateError('Signed out.');
+    // Photos first: the server checks them before Start and Finish.
+    final keys=[if(st.action=='start')...['identity',for(var i=0;i<4;i++)'before_$i'],if(st.action=='finish')for(var i=0;i<4;i++)'after_$i'];
+    for(final k in keys){
+      final e=_evidenceUploads.entries['${st.jobId}/$k'];
+      if(e==null)continue;
+      if(e.state==EvidenceSendState.failed)throw StateError('A photo could not be sent. Open the job and retake it.');
+      await e.pending;
+      if(e.state==EvidenceSendState.failed)throw e.error??StateError('A photo could not be sent.');
+    }
+    if(st.checkFirst){
+      final r=await live!.reviewWashPhotos(st.jobId,aiAllowed:true);
+      if((r['issues'] as List? ?? []).isNotEmpty)throw StateError('The photo check found something. Have a look at the after photos before sending.');
+    }
+    await live!.call('updateWashProgress',{'orderId':st.jobId,'action':st.action,'tappedAt':st.tappedAt,if(st.early)'early':true,
+      if(st.action=='finish')'acknowledgePhotoIssues':st.acknowledge,
+      if(st.action=='finish'&&st.skipPhotoAi)...{'skipPhotoAi':true,'aiPhotoConsent':false,'aiPhotoConsentVersion':aiPhotoConsentVersion}});
+  }
+  void _stepRefused(PendingStep st,Object error){
+    if(_disposed)return;
+    final message=error is StateError?error.message:backendError(error);
+    _reapplyLocal();
+    set(()=>toast=message);
+    if(st.jobId==current.id)onStepRefused?.call(st.jobId,message);
+  }
+  Future<void> _restoreOffline(String account) async {
+    if(_offlineRestoredFor==account)return;
+    _offlineRestoredFor=account;
+    final disk=OfflineDisk(account);
+    _disk=disk;stepQueue.disk=disk;
+    final (captures,saved)=await disk.restore();
+    if(_disposed||liveUid!=account)return;
+    const active=['onTheWay','washing'];
+    for(final e in captures.entries){
+      final parts=e.key.split('/');
+      if(parts.length!=2||!active.contains(liveOrders[parts[0]]?['status'])){unawaited(disk.dropCapture(e.key));continue;}
+      if(parts[1]=='identity'){_addIdentity(account,parts[0],e.value);}
+      else if(_evidenceUploads.entries[e.key]==null){_addEvidence(account,parts[0],parts[1],e.value);shots[parts[1]]=e.value;}
+    }
+    stepQueue.restore([for(final st in saved)if(liveOrders.containsKey(st.jobId))st]);
+    _reapplyLocal();changed();
   }
   Future<void> retryEvidence(bool after,int side)=>_call(()=>_evidenceUploads.retry('${current.id}/${after?'after':'before'}_$side'));
   Future<void> flushEvidence(bool after)=>_call(()=>_evidenceUploads.flush([for(var i=0;i<4;i++)'${current.id}/${after?'after':'before'}_$i']));
@@ -1781,12 +1890,16 @@ class CaptainStore extends ChangeNotifier {
   bool _opened(Map<String, dynamic> o) => o['arrivedAt'] != null || o['startedEarly'] == true || earlyOk.contains(o['id']);
   /// The booked window hasn't opened yet: null when it has, else its start.
   DateTime? opensAt(String id) { final s = _date(liveOrders[id]?['slotStart']); return s != null && s.isAfter(DateTime.now()) ? s : null; }
-  Future<void> liveProgress(String action,{bool acknowledgePhotoIssues=false,bool skipPhotoAi=false}) async {
+  /// 6 Dec (Aman): a step is saved on the phone and applied at once; it is sent in the
+  /// background, in order, after that job's photos (StepQueue). A refusal from the server
+  /// comes back as a message and the job returns to where the server has it.
+  Future<void> liveProgress(String action,{bool acknowledgePhotoIssues=false,bool skipPhotoAi=false,bool checkFirst=false}) async {
     final orderId=current.id;
     if(orderId.isEmpty)throw StateError('Open your assigned job first.');
     _workflowOrderId=orderId;
-    if(action=='start'||action=='finish')await flushEvidence(action=='finish');
-    await _call(() => live!.call('updateWashProgress', {'orderId':orderId, 'action': action,if(earlyOk.contains(orderId)||opensAt(orderId)!=null)'early':true,if(action=='finish')'acknowledgePhotoIssues':acknowledgePhotoIssues,if(action=='finish'&&skipPhotoAi)...{'skipPhotoAi':true,'aiPhotoConsent':false,'aiPhotoConsentVersion':aiPhotoConsentVersion}}));
+    if(stepQueue.pendingFor(orderId,action))return;
+    stepQueue.add(PendingStep(jobId:orderId,action:action,tappedAt:DateTime.now().millisecondsSinceEpoch,early:earlyOk.contains(orderId)||opensAt(orderId)!=null,skipPhotoAi:skipPhotoAi,acknowledge:acknowledgePhotoIssues,checkFirst:checkFirst));
+    _reapplyLocal();changed();
   }
   Future<void> liveVehicleHelp(String reason)=>_call(()=>live!.call('updateVehicleHelp',{'orderId':current.id,'action':'request','value':reason}));
   Future<void> liveEvidence({required bool after, required int side, required Uint8List bytes}) =>
@@ -1827,7 +1940,7 @@ class CaptainStore extends ChangeNotifier {
     _disposed=true;liveUid='';
     _recovery?.dispose();
     _referrals?.dispose();
-    _customerReferralPreview?.dispose();_presence.clear();_evidenceUploads.clear();
+    _customerReferralPreview?.dispose();_presence.clear();_evidenceUploads.clear();stepQueue.stop();
     _nextOfferExpiry?.cancel();
     _heartbeat?.cancel();
     _locationTimer?.cancel();
@@ -1931,4 +2044,12 @@ class CaptainScope extends InheritedNotifier<Listenable> {
 extension CaptainContext on BuildContext {
   CaptainStore get store => CaptainScope.of(this).store;
   WRouterC get router => CaptainScope.of(this).router;
+}
+
+
+/// A time recorded on this phone, read like a Firestore Timestamp (toDate()).
+class _LocalTime {
+  const _LocalTime(this.ms);
+  final int ms;
+  DateTime toDate() => DateTime.fromMillisecondsSinceEpoch(ms);
 }

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:app_settings/app_settings.dart';
 import 'package:image_picker/image_picker.dart';
@@ -121,6 +122,9 @@ class Device {
     if (player == null) return;
     player.stop().catchError((Object _) {}).whenComplete(player.dispose);
   }
+
+  /// 6 Dec 2026: the app's private folder on this phone (offline saves).
+  static Future<String> dataDir() async => (await getApplicationSupportDirectory()).path;
 
   static void buzz([bool strong = false]) =>
       strong ? HapticFeedback.heavyImpact() : HapticFeedback.lightImpact();

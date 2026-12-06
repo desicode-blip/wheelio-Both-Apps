@@ -37,6 +37,8 @@ class _CaptainAppState extends State<CaptainApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     store.onJobCancelled=(id,reason){if(mounted)router.replace([R(reason=='slotExpired'?N.noShowCancelled:N.ownerCancelled)]);};
+    // 6 Dec: a saved step the server refused: back to where the server has this job.
+    store.onStepRefused=(id,message){if(mounted)WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)store.resumeWork(router,orderId:id);});};
     store.onOffersChanged=(){
       if(!mounted||!Device.appIsActive||!store.online||store.liveOffers.isEmpty)return;
       WidgetsBinding.instance.addPostFrameCallback((_){
@@ -155,6 +157,9 @@ class _RootState extends State<_Root>{
           WNavStack<R>(router: router, root: store.signedUp || (store.exploring && (!store.isLive || store.liveUid.isNotEmpty || store.introDone)) ? const CaptainTabs() : const LanguageScreen(), builder: _destination),
           if (!store.isLive) const _GalleryTab(),
           const Positioned.fill(child: WLiveBanner()),
+          // 6 Dec (Aman): a small, calm notice while there is no network. Work goes on;
+          // saved photos and steps send by themselves.
+          if (store.isLive && store.offline) const _OfflinePill(),
         ],
       ),
     );
@@ -294,3 +299,30 @@ Widget _destination(R r) => Builder(builder:(context){
   N.helpFlow => HelpFlowScreen(topic: r.topic!),
   N.gallery => const WGalleryScreen(),
 };});
+
+
+class _OfflinePill extends StatelessWidget {
+  const _OfflinePill();
+  @override
+  Widget build(BuildContext context) {
+    final store = context.store;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: MediaQuery.paddingOf(context).bottom + 96,
+      child: IgnorePointer(
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: ShapeDecoration(color: WColor.heading.withValues(alpha: 0.92), shape: const StadiumBorder()),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const WIconView(WIcon.wifiOff, size: 15, color: WColor.white),
+              const SizedBox(width: 8),
+              WText(store.t('Offline · your work is saved and will send', 'ऑफ़लाइन · आपका काम सेव है, अपने आप जाएगा', 'ఆఫ్‌లైన్ · మీ పని సేవ్ అయింది, అదే పంపబడుతుంది'), WType.small, color: WColor.white, weight: semibold),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

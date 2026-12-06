@@ -172,14 +172,14 @@ class _FaceCheckScreenState extends State<FaceCheckScreen> {
           final jobId=store.current.id;
           setState(() => checking = true);
           // 6 Dec (Aman): the selfie is only saved as a record of who did the wash; no
-          // face check or review, so whatever photo is taken, the Captain carries on.
+          // face check or review. It is kept on the phone and sent in the background, so
+          // the Captain goes straight on, even offline.
           if (store.isLive) {
             try {
               final image=await Device.pickImage(camera:true,front:true);
               if(image==null){if(mounted)setState(()=>checking=false);return;}
-              final result=await store.live!.verifyCaptainIdentity(jobId,image);
-              if(result['verified']!=true){store.set(()=>store.toast=result['message'] as String? ?? 'The photo didn’t upload. Try again.');if(mounted)setState(()=>checking=false);return;}
-            }catch(e){store.set(()=>store.toast=backendError(e));if(mounted)setState(()=>checking=false);return;}
+              store.queueIdentity(image);
+            }catch(e){store.set(()=>store.toast=e is MediaAccessException?e.message:backendError(e));if(mounted)setState(()=>checking=false);return;}
           } else {
             await sleepMs(1200);
           }
@@ -221,6 +221,9 @@ class _JobPhotosScreenState extends State<JobPhotosScreen> {
     try{
       if(store.isLive){
         try{
+          // 6 Dec (Aman): offline (or photos still sending), the check and the send run
+          // in the background; the Captain moves on.
+          if(checkAi&&(store.offline||store.syncPending)){await store.liveProgress('finish',checkFirst:true);if(mounted)router.go(N.uploading);return;}
           if(checkAi){
             final issues=await store.liveCheckPhotos(aiAllowed:true);
             if(!mounted)return;
@@ -643,7 +646,9 @@ class _UploadingScreenState extends State<UploadingScreen> {
   @override
   Widget build(BuildContext context) {
     final store = context.store, router = context.router;
-    Widget slot(int i) => WPhotoSlot(label: sideName(store, i), state: progress[i] >= 1 ? PhotoState.done : PhotoState.uploading, tag: store.t('After', 'बाद', 'తర్వాత'), tagTone: Tone.ok, height: 112, image: store.shots['after_$i']);
+    // 6 Dec: live photos show their real sending state; they keep sending in the background.
+    bool sending(int i) => store.isLive ? store.evidenceSendState(true, i) == EvidenceSendState.uploading : progress[i] < 1;
+    Widget slot(int i) => WPhotoSlot(label: sideName(store, i), state: sending(i) ? PhotoState.uploading : PhotoState.done, tag: store.t('After', 'बाद', 'తర్వాత'), tagTone: Tone.ok, height: 112, image: store.shots['after_$i']);
     return WScreen(
       gutter: WSpace.gutterCaptain,
       header: WHeader(title: store.t('Sending photos', 'फ़ोटो भेज रहे हैं', 'ఫోటోలు పంపుతోంది'), back: false),
@@ -653,7 +658,7 @@ class _UploadingScreenState extends State<UploadingScreen> {
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: slot(0)), const SizedBox(width: 14), Expanded(child: slot(1))]),
         const SizedBox(height: 14),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: slot(2)), const SizedBox(width: 14), Expanded(child: slot(3))]),
-        if (store.lowSignal || progress.any((p) => p < 1))
+        if (store.lowSignal || store.offline || (store.isLive ? store.syncPending : progress.any((p) => p < 1)))
           Padding(
             padding: const EdgeInsets.only(top: 16),
             child: WBanner(

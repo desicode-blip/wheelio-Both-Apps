@@ -17,7 +17,7 @@ class PhotoFixture extends CaptainStore {
  @override bool get customerAllowsPhotoAi=>customerPermission;
  @override void queueEvidence({required bool after,required int side,required Uint8List bytes}){captures++;shots['${after?'after':'before'}_$side']=bytes;(after?afterDone:beforeDone).add(side);}
  @override Future<List<dynamic>> liveCheckPhotos({bool aiAllowed=false}){sentDecision=aiAllowed;reviews++;return review.future;}
- @override Future<void> liveProgress(String action,{bool acknowledgePhotoIssues=false,bool skipPhotoAi=false}){skipped=skipPhotoAi;finishes++;return finish.future;}
+ @override Future<void> liveProgress(String action,{bool acknowledgePhotoIssues=false,bool skipPhotoAi=false,bool checkFirst=false}){skipped=skipPhotoAi;finishes++;return finish.future;}
 }
 class CaptureFixture extends WCameraController {
  int captures=0,stops=0;
