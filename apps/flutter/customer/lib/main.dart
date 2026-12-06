@@ -134,6 +134,8 @@ class _RootState extends State<_Root> {
           if (router.showSplash) Positioned.fill(child: SplashScreen(onDone: () => router.setSplash(false))),
           if (!store.isLive) const _GalleryTab(),
           const Positioned.fill(child: LiveNotificationBanner()),
+          // 6 Dec (Aman): no connection: the app keeps what it last loaded; a calm notice.
+          if (store.isLive && store.liveOffline) const _OfflinePill(),
         ],
       ),
     );
@@ -263,4 +265,28 @@ Widget _screen(R r) {
     N.sessionExpired => const SessionExpiredScreen(),
     N.gallery => const GalleryScreen(),
   };
+}
+
+
+class _OfflinePill extends StatelessWidget {
+  const _OfflinePill();
+  @override
+  Widget build(BuildContext context) => Positioned(
+        left: 0,
+        right: 0,
+        bottom: MediaQuery.paddingOf(context).bottom + 96,
+        child: IgnorePointer(
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: ShapeDecoration(color: WColor.heading.withValues(alpha: 0.92), shape: const StadiumBorder()),
+              child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                WIconView(WIcon.wifiOff, size: 15, color: WColor.white),
+                SizedBox(width: 8),
+                WText('Offline · showing your last update', WType.small, color: WColor.white, weight: semibold),
+              ]),
+            ),
+          ),
+        ),
+      );
 }

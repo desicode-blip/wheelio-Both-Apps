@@ -440,6 +440,23 @@ class AppError implements Exception {
 }
 
 class AppStore extends ChangeNotifier {
+  /// 6 Dec (Aman): no connection for a few seconds (live). The app keeps showing what it
+  /// last loaded; a small notice says so.
+  bool liveOffline = false;
+  Timer? _offlineTimer;
+  void _noteConnection(bool fromCache) {
+    if (!fromCache) {
+      _offlineTimer?.cancel();
+      _offlineTimer = null;
+      if (liveOffline) set(() => liveOffline = false);
+      return;
+    }
+    _offlineTimer ??= Timer(const Duration(seconds: 4), () {
+      _offlineTimer = null;
+      if (!liveOffline) set(() => liveOffline = true);
+    });
+  }
+
   final LiveBackend? live;
   bool get isLive => live != null;
   bool backendReady = false;
@@ -637,6 +654,7 @@ class AppStore extends ChangeNotifier {
           .profile(uid)
           .listen(
             (snapshot) {
+              if (_liveUid == uid && generation == _accountGeneration) _noteConnection(snapshot.metadata.isFromCache);
               if (_liveUid != uid || generation != _accountGeneration || snapshot.metadata.isFromCache) return;
               final data = snapshot.data();
               if(data == null || appAccountRoleState(data,'customer') != AppAccountRoleState.active) {
@@ -742,6 +760,7 @@ class AppStore extends ChangeNotifier {
           ? '${Fmt.rupees(o!.creditGiven)} credit is added. It comes off your next booking.'
           : d['body'] as String? ?? 'Open your booking to check the cancellation outcome.')),
       'disputed' => (NotificationKind.disputeDecision, 'We’ve got your report', o == null ? 'We’re checking the photos.' : 'We’re checking the photos for ${o.vehicle.plate}.'),
+      'captainEarly' => (NotificationKind.washStarted, d['title'] as String? ?? 'Your Captain is early', d['body'] as String? ?? 'Your Captain reached before your booked time and is starting the wash now.'),
       'paymentFailed' => (NotificationKind.paymentPending, d['title'] as String? ?? 'Payment didn’t go through', d['body'] as String? ?? 'Tap to go back to WashKrew and try again.'),
       'refund' => (NotificationKind.refundCredited, 'Refund update', 'Your refund of ${Fmt.rupees(o?.refund?.amount ?? o?.price ?? 0)} has an update.'),
       _ => (NotificationKind.bookingConfirmed, (d['title'] as String? ?? '').replaceFirst('Test · ', ''), d['body'] as String? ?? ''),
