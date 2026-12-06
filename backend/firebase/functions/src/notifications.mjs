@@ -38,5 +38,8 @@ export function pushDelivery(notice,prefs,now,legacyEnabled){
   const jobAlert=notice.role==='captain'&&notice.kind==='offer';
   if(!jobAlert&&((prefs?.offCategories??[]).includes(category)||prefs?.mutedUntil>now))return {send:false,sound:false};
   const hour=new Date(now+19800000).getUTCHours(),quiet=prefs?.quietHours===true&&(hour>=22||hour<7);
-  return {send:true,sound:jobAlert||((prefs?.soundOn??true)&&!quiet)};
+  // 6 Dec (Aman): job offers ring with the loud WashKrew job tone unless the Captain chose
+  // Normal or Off; everything else keeps the standard sound.
+  if(jobAlert){const tone=['loud','normal','off'].includes(prefs?.jobAlertSound)?prefs.jobAlertSound:'loud';return {send:true,sound:tone!=='off',tone};}
+  return {send:true,sound:(prefs?.soundOn??true)&&!quiet,tone:'normal'};
 }

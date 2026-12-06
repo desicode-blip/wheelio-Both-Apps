@@ -454,6 +454,21 @@ test('unpublished training never reports completion and owner work restrictions 
   await service.scheduleIntro({captainId:'captain1',at:new Date(clock+3600000).toISOString()});
   assert.match((await db.doc('captains/captain1').get()).data().introCallLabel,/IST/);
 });
+test('6 Dec: a Captain can start early on the booking day after the warning; offline taps keep their time',async()=>{
+  const ref=db.doc('orders/early-test');
+  await ref.set({captainId:'captain1',customerId:'customer',status:'onTheWay',slotStart:Timestamp.fromMillis(clock+3*3600000),paymentMode:'test',evidence:Object.fromEntries([0,1,2,3].map(i=>[`before_${i}`,{path:`orders/early-test/captain1/before_${i}.jpg`}]))});
+  await assert.rejects(service.progress(auth('captain1'),{orderId:ref.id,action:'arrived'}),{code:'failed-precondition'});
+  const tappedAt=clock-60000;
+  await service.progress(auth('captain1'),{orderId:ref.id,action:'arrived',early:true,tappedAt});
+  let o=(await ref.get()).data();assert.equal(o.arrivedAt.toMillis(),tappedAt);assert.equal(o.startedEarly,true);
+  await service.progress(auth('captain1'),{orderId:ref.id,action:'start',early:true});
+  o=(await ref.get()).data();assert.equal(o.status,'washing');
+  const notes=(await db.collection('notifications').where('kind','==','captainEarly').get()).docs;
+  assert.equal(notes.length,1);assert.equal(notes[0].data().recipientId,'customer');
+  // Another day stays closed, warning or not; a tap time in the future is ignored.
+  await ref.set({captainId:'captain1',customerId:'customer',status:'onTheWay',slotStart:Timestamp.fromMillis(clock+30*3600000),paymentMode:'test'});
+  await assert.rejects(service.progress(auth('captain1'),{orderId:ref.id,action:'arrived',early:true}),{code:'failed-precondition'});
+});
 test('6 Dec: the per-job selfie is assignment-bound, kept as a record and never compared or reviewed',async()=>{
   const ref=db.doc('orders/identity-test');await ref.set({captainId:'captain1',customerId:'customer',status:'onTheWay',arrivedAt:Timestamp.fromMillis(clock),slotStart:Timestamp.fromMillis(clock-1000),paymentMode:'test',evidence:Object.fromEntries([0,1,2,3].map(i=>[`before_${i}`,{path:`orders/identity-test/captain1/before_${i}.jpg`}]))});
   await db.doc('privateConfig/photoChecks').set({enabled:true,paymentMode:'test'});

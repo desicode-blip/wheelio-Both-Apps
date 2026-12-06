@@ -349,7 +349,7 @@ export const sendInboxPush = onDocumentCreated({document:'notifications/{notific
   const eligible=devices.docs.filter(d=>d.data().role===notice.role).slice(0,50);
   if(!eligible.length)return;
   try {
-    const result=await getMessaging().sendEachForMulticast({tokens:eligible.map(d=>d.data().token),notification:{title:notice.title,body:notice.body},data:{orderId:notice.orderId??'',role:notice.role,...(notice.returnOnly?{returnOnly:'1'}:{})},apns:{payload:{aps:delivery.sound?{sound:'default'}:{}}}});
+    const result=await getMessaging().sendEachForMulticast({tokens:eligible.map(d=>d.data().token),notification:{title:notice.title,body:notice.body},data:{orderId:notice.orderId??'',role:notice.role,...(notice.returnOnly?{returnOnly:'1'}:{})},apns:{headers:{'apns-priority':'10'},payload:{aps:delivery.sound?{sound:delivery.tone==='loud'?'job_alert.caf':'default'}:{}}},android:{priority:'high',notification:delivery.tone==='loud'?{channelId:'job_alerts',sound:'job_alert'}:delivery.sound?{sound:'default'}:{}}});
     const summary=pushResultSummary(result,eligible.length);
     for(const index of summary.invalidTokenIndexes)await eligible[index].ref.delete();
     if(summary.failed)logger.error('Push provider rejected deliveries; inbox entry retained',{

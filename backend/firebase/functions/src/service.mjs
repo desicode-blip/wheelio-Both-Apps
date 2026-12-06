@@ -41,6 +41,7 @@ const canTakeJobs=c=>c?.approved&&!['blocked','refresher'].includes(c.workStatus
 const id = (value, label = 'reference') => text(value, 1, 100, label).match(/^[A-Za-z0-9_-]+$/)?.[0] || fail('invalid-argument', `Invalid ${label}.`);
 const dateMillis = value => value?.toMillis?.() ?? (typeof value === 'number' ? value : 0);
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0, 32);
+const istDay = ms => new Date(ms + 19800000).toISOString().slice(0, 10);
 // Preserve historical test slot keys; live capacity uses a separate namespace.
 const capacityKey=(society,day,hour,mode)=>hash(`${mode==='live'?'live:':''}${society}:${day}:${hour}`);
 
@@ -879,7 +880,12 @@ export class WashKrewService {
     const completed=o=>(action==='arrived'&&o.arrivedAt&&active.includes(o.status))||(action==='noteHeard'&&o.noteHeard&&active.includes(o.status))||(action==='start'&&['washing','photosReady','approved','disputed'].includes(o.status))||(action==='finish'&&['photosReady','approved','disputed'].includes(o.status));
     if(completed(before))return {ok:true};
     if(identitySettings?.enabled&&!photoModeEnabled(identitySettings,before.paymentMode))fail('failed-precondition','Photo checks need operations setup for this booking mode.');
-    if(['arrived','start','finish'].includes(action)&&dateMillis(before.slotStart)>this.now())fail('failed-precondition','This booking window has not opened yet.');
+    // 6 Dec (Aman): a Captain may start early on the booking's own day after a warning in
+    // the app (early: true); the customer is told. Other days stay closed.
+    const earlyOk=o=>data.early===true&&istDay(this.now())===istDay(dateMillis(o.slotStart));
+    if(['arrived','start','finish'].includes(action)&&dateMillis(before.slotStart)>this.now()&&!earlyOk(before))fail('failed-precondition','This booking window has not opened yet.');
+    // 6 Dec: steps tapped offline are sent later with the time they were tapped.
+    const tapped=Number.isInteger(data.tappedAt)&&data.tappedAt<=this.now()&&data.tappedAt>=this.now()-12*3600000?Timestamp.fromMillis(data.tappedAt):null;
     if(['start','finish'].includes(action)) {
       const stage=action==='start'?'before':'after';
       for(let side=0;side<4;side++) {
@@ -892,13 +898,15 @@ export class WashKrewService {
       const s=await tx.get(ref),o=s.data();
       if(o.captainId!==uid)fail('permission-denied','This job is not yours.');
       if(completed(o))return;
-      if(['arrived','start','finish'].includes(action)&&dateMillis(o.slotStart)>this.now())fail('failed-precondition','This booking window has not opened yet.');
-      let update={updatedAt:stamp()};
-      if(action==='arrived'&&o.status==='onTheWay')update.arrivedAt=stamp();
+      const early=['arrived','start','finish'].includes(action)&&dateMillis(o.slotStart)>this.now();
+      if(early&&!earlyOk(o))fail('failed-precondition','This booking window has not opened yet.');
+      let update={updatedAt:stamp(),...(early&&!o.startedEarly?{startedEarly:true}:{})};
+      if(early&&!o.startedEarly)tx.set(this.db.doc(`notifications/${hash(`${orderId}:early`)}`),{recipientId:o.customerId,role:'customer',kind:'captainEarly',orderId,title:'Your Captain is early',body:'Your Captain reached before your booked time and is starting the wash now.',read:false,createdAt:stamp()});
+      if(action==='arrived'&&o.status==='onTheWay')update.arrivedAt=tapped??stamp();
       else if(action==='start'&&o.status==='onTheWay'&&o.arrivedAt){
         if(photoModeEnabled(identitySettings,o.paymentMode)&&o.identityStatus!=='verified')fail('failed-precondition','Complete the Captain identity check before starting. Help can request a human review.');
         if((o.customerMedia?.note_audio||o.customerMedia?.note_video)&&!o.noteHeard)fail('failed-precondition','Listen to the owner note before starting.');
-        update={...update,status:'washing',startedAt:stamp()};
+        update={...update,status:'washing',startedAt:tapped??stamp()};
       }
       else if(action==='finish'&&o.status==='washing'){
         if(photoFingerprint(before)!==photoFingerprint(o))fail('failed-precondition','The after photos changed. Review and send them again.');
@@ -911,7 +919,7 @@ export class WashKrewService {
           if(!o.photoReview||o.photoReview.status==='checking'||o.photoReview.fingerprint!==photoFingerprint(o))fail('failed-precondition','Check the current after photos before sending.');
           if((o.photoReview.issues?.length||!['checked','manualReview'].includes(o.photoReview.status))&&data.acknowledgePhotoIssues!==true)fail('failed-precondition','Review the photo warnings before sending.');
         }
-        update={...update,status:'photosReady',finishedAt:stamp(),photoIssuesAcknowledged:data.acknowledgePhotoIssues===true,autoApproveAt:Timestamp.fromMillis(Math.floor((this.now()+19800000)/86400000+1)*86400000-19800000-60000)};
+        update={...update,status:'photosReady',finishedAt:tapped??stamp(),photoIssuesAcknowledged:data.acknowledgePhotoIssues===true,autoApproveAt:Timestamp.fromMillis(Math.floor((this.now()+19800000)/86400000+1)*86400000-19800000-60000)};
       }
       else if(action==='noteHeard'&&active.includes(o.status))update.noteHeard=true;
       else fail('failed-precondition','This action is not available at the current wash stage.');
@@ -1191,13 +1199,13 @@ export class WashKrewService {
     return {ok:true};
   }
   async notificationPreferences(auth,data) {
-    const uid=this.actor(auth),{role,enabled,soundOn,quietHours,mutedUntil,offCategories}=data;
+    const uid=this.actor(auth),{role,enabled,soundOn,quietHours,mutedUntil,offCategories}=data,jobAlertSound=data.jobAlertSound??'loud';
     const categories=role==='captain'?['jobs','money','level','account']:['bookings','payments','offers','account'];
-    if(!['captain','customer'].includes(role)||[enabled,soundOn,quietHours].some(v=>typeof v!=='boolean')||!Array.isArray(offCategories)||offCategories.length>3||offCategories.some(v=>!categories.includes(v)||v==='account')||new Set(offCategories).size!==offCategories.length||!(mutedUntil===null||(Number.isInteger(mutedUntil)&&mutedUntil>=0&&mutedUntil<=this.now()+31*86400000)))fail('invalid-argument','Check your notification settings.');
+    if(!['captain','customer'].includes(role)||[enabled,soundOn,quietHours].some(v=>typeof v!=='boolean')||!Array.isArray(offCategories)||offCategories.length>3||offCategories.some(v=>!categories.includes(v)||v==='account')||new Set(offCategories).size!==offCategories.length||!['loud','normal','off'].includes(jobAlertSound)||!(mutedUntil===null||(Number.isInteger(mutedUntil)&&mutedUntil>=0&&mutedUntil<=this.now()+31*86400000)))fail('invalid-argument','Check your notification settings.');
     const ref=this.db.doc(`users/${uid}`);
     await this.db.runTransaction(async tx=>{
       if(!(await tx.get(ref)).exists)fail('failed-precondition','Complete your account first.');
-      tx.update(ref,{[`notificationPreferences.${role}`]:{enabled,soundOn,quietHours,mutedUntil,offCategories},[`${role}PushEnabled`]:enabled,updatedAt:stamp()});
+      tx.update(ref,{[`notificationPreferences.${role}`]:{enabled,soundOn,quietHours,mutedUntil,offCategories,...(role==='captain'?{jobAlertSound}:{})},[`${role}PushEnabled`]:enabled,updatedAt:stamp()});
     });
     return {ok:true};
   }

@@ -16,9 +16,12 @@ test('push respects persisted mute/category preferences and Hyderabad quiet hour
  assert.deepEqual(pushDelivery(notice,{enabled:false},night,true),{send:false,sound:false});
  assert.deepEqual(pushDelivery(notice,{mutedUntil:morning},night,true),{send:false,sound:false});
  assert.deepEqual(pushDelivery(notice,{offCategories:['bookings']},night,true),{send:false,sound:false});
- assert.deepEqual(pushDelivery(notice,{quietHours:true},night,true),{send:true,sound:false});
- assert.deepEqual(pushDelivery(notice,{quietHours:true},morning,true),{send:true,sound:true});
- assert.deepEqual(pushDelivery({role:'captain',kind:'offer'},{quietHours:true,mutedUntil:morning,soundOn:false},night,true),{send:true,sound:true});
+ assert.deepEqual(pushDelivery(notice,{quietHours:true},night,true),{send:true,sound:false,tone:'normal'});
+ assert.deepEqual(pushDelivery(notice,{quietHours:true},morning,true),{send:true,sound:true,tone:'normal'});
+ // 6 Dec: job offers ring loud by default, through quiet hours and mute; Normal/Off are the Captain's choice.
+ assert.deepEqual(pushDelivery({role:'captain',kind:'offer'},{quietHours:true,mutedUntil:morning,soundOn:false},night,true),{send:true,sound:true,tone:'loud'});
+ assert.deepEqual(pushDelivery({role:'captain',kind:'offer'},{jobAlertSound:'normal'},night,true),{send:true,sound:true,tone:'normal'});
+ assert.deepEqual(pushDelivery({role:'captain',kind:'offer'},{jobAlertSound:'off'},night,true),{send:true,sound:false,tone:'off'});
  assert.deepEqual(pushDelivery({role:'captain',kind:'offer'},null,night,false),{send:false,sound:false});
 });
 
