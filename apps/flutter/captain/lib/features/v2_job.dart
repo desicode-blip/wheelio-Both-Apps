@@ -19,7 +19,7 @@ String _clock(int minute) {
 }
 
 class JobExtras {
-  const JobExtras({this.exactWindows = const [], this.serviceLevel, this.planVisit, this.planVisits, this.vehicleName, this.care = const [], this.planDates = const [], this.test = false});
+  const JobExtras({this.startMinute, this.exactWindows = const [], this.serviceLevel, this.planVisit, this.planVisits, this.vehicleName, this.care = const [], this.planDates = const [], this.test = false});
 
   /// 14 Nov: a WashKrew team test booking: real job, but no payment and no pay.
   final bool test;
@@ -35,6 +35,9 @@ class JobExtras {
 
   /// The owner's own windows, in order. Empty = the server's fixed windows apply.
   final List<String> exactWindows;
+
+  /// Start of the booked exact window (minutes after midnight), when the customer gave one.
+  final int? startMinute;
 
   /// 'Basic', 'Premium' or 'Extra Premium'; null on today's jobs.
   final String? serviceLevel;
@@ -52,6 +55,13 @@ class JobExtras {
       for (final w in o['minuteWindows'] as List? ?? const [])
         if (w is Map && w['startMinute'] is num && w['endMinute'] is num) ((w['startMinute'] as num).toInt(), (w['endMinute'] as num).toInt()),
     ]..sort((a, b) => a.$1.compareTo(b.$1));
+    // 6 Dec (Aman): once a window is booked (startHour/endHour), show only the customer's
+    // exact time inside it, not every window they offered.
+    final sh = o['startHour'], eh = o['endHour'];
+    if (sh is num && eh is num) {
+      final booked = windows.where((w) => w.$1 < eh * 60 && w.$2 > sh * 60).toList();
+      if (booked.isNotEmpty) windows..clear()..addAll(booked.take(1));
+    }
     final plan = o['plan'], v = o['vehicleProfile'];
     String? vehicleName;
     if (v is Map) {
@@ -74,6 +84,7 @@ class JobExtras {
           if (c is Map && c['title'] is String) (c['title'] as String, c['detail'] as String? ?? ''),
       ],
       exactWindows: [for (final w in windows) exactWindowLabel(w.$1, w.$2)],
+      startMinute: windows.isEmpty ? null : windows.first.$1,
       serviceLevel: switch (o['serviceLevel']) { 'basic' => 'Basic', 'premium' => 'Premium', 'extraPremium' => 'Extra Premium', _ => null },
       // The server sends planVisit / planVisits on each visit; older docs used plan.{visitNumber,totalVisits}.
       planVisit: (o['planVisit'] as num?)?.toInt() ?? (plan is Map ? (plan['visitNumber'] as num?)?.toInt() : null),

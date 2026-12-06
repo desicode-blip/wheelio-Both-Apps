@@ -2,6 +2,7 @@
 // authored sample state in explicit demo builds. See docs/BACKEND-HOOKUP.md.
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'offer_feed.dart';
 import 'presence.dart';
 import 'evidence_uploads.dart';
@@ -782,7 +783,7 @@ class CaptainStore extends ChangeNotifier {
     null=>null,
   };
   String? get resumableWorkId {
-    final jobs=liveOrders.values.where((o)=>['onTheWay','washing','photosReady'].contains(o['status'])&&!(_date(o['slotStart'])?.isAfter(DateTime.now())??true)).toList();
+    final jobs=liveOrders.values.where((o)=>['onTheWay','washing','photosReady'].contains(o['status'])&&(_opened(o)||!(_date(o['slotStart'])?.isAfter(DateTime.now())??true))).toList();
     jobs.sort((a,b){
       int priority(Map<String,dynamic> o)=>o['status']=='washing'?0:o['status']=='onTheWay'?1:2;
       final stage=priority(a).compareTo(priority(b));
@@ -1541,8 +1542,35 @@ class CaptainStore extends ChangeNotifier {
 
   WashType _wash(dynamic w) => switch (w) { 'dryDusting' => WashType.dryDusting, 'wetOutsideDryInside' => WashType.wetOutsideDryInside, _ => WashType.wetOutside };
 
+  /// 6 Dec (Aman): earliest first; among bookings whose windows overlap, the one nearest
+  /// to where the Captain is (or the previous car) goes first. Times are never changed.
+  List<Map<String, dynamic>> jobRoute(List<Map<String, dynamic>> orders, dynamic from) {
+    DateTime t(Map o, String k) => _date(o[k]) ?? DateTime.now();
+    final sorted = [...orders]..sort((a, b) => t(a, 'slotStart').compareTo(t(b, 'slotStart')));
+    (double, double)? at(dynamic p) => p is Map && p['latitude'] is num && p['longitude'] is num ? ((p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()) : null;
+    double gap((double, double)? a, (double, double)? b) {
+      if (a == null || b == null) return 0;
+      final dx = (a.$2 - b.$2) * math.cos(a.$1 * math.pi / 180), dy = a.$1 - b.$1;
+      return dx * dx + dy * dy;
+    }
+    final out = <Map<String, dynamic>>[], left = [...sorted];
+    var here = at(from);
+    while (left.isNotEmpty) {
+      final first = left.first, closes = t(first, 'slotEnd');
+      final overlap = left.where((o) => t(o, 'slotStart').isBefore(closes)).toList();
+      overlap.sort((a, b) => gap(here, at(a['coverageLocation'] ?? a['vehiclePosition'])).compareTo(gap(here, at(b['coverageLocation'] ?? b['vehiclePosition']))));
+      final next = overlap.first;
+      out.add(next);
+      left.remove(next);
+      here = at(next['coverageLocation'] ?? next['vehiclePosition']) ?? here;
+    }
+    return out;
+  }
+
   Job _orderJob(Map<String, dynamic> o, JobStatus status) {
-    final start = _date(o['slotStart']) ?? DateTime.now(), end = _date(o['slotEnd']) ?? start;
+    final extras = JobExtras.fromOrder(o), slot = _date(o['slotStart']) ?? DateTime.now(), end = _date(o['slotEnd']) ?? slot;
+    // 6 Dec (Aman): the customer's exact booked start, when given, not the rounded hour.
+    final start = extras.startMinute == null ? slot : DateTime(slot.year, slot.month, slot.day).add(Duration(minutes: extras.startMinute!));
     final day = startOfDay(start).difference(startOfDay(DateTime.now())).inDays;
     return Job(
       id: o['id'] as String,
@@ -1569,15 +1597,15 @@ class CaptainStore extends ChangeNotifier {
       typedAddress: o['manualAddress'] == true,
       pincode: o['pincode'] as String? ?? '',
       cancelled: o['status'] == 'cancelled',
-    )..extras = JobExtras.fromOrder(o);
+    )..extras = extras;
   }
 
   // Offers hide plate, tower and parking until accepted (P0: confirm with the design), so they show a dash.
   Job _offerJob(Map<String, dynamic> o) => _orderJob({'plate': '—', 'tower': '—', 'floor': '—', ...o, 'id': o['orderId']}, JobStatus.next);
 
   void _rebuildQueue() {
-    final orders = liveOrders.values.toList()..sort((a, b) => (_date(a['slotStart']) ?? DateTime.now()).compareTo(_date(b['slotStart']) ?? DateTime.now()));
-    final active = orders.where((o) => ['onTheWay', 'washing'].contains(o['status']) && !(_date(o['slotStart'])?.isAfter(DateTime.now()) ?? false)).firstOrNull;
+    final orders = jobRoute(liveOrders.values.toList(), liveCaptain['position']);
+    final active = orders.where((o) => ['onTheWay', 'washing'].contains(o['status']) && (_opened(o) || !(_date(o['slotStart'])?.isAfter(DateTime.now()) ?? false))).firstOrNull;
     queue = [
       for (final o in orders)
         _orderJob(
@@ -1738,12 +1766,17 @@ class CaptainStore extends ChangeNotifier {
     if(liveOrders[id]!=null){liveOrders[id]!['photoReview']={...liveOrders[id]!['photoReview'] as Map? ?? {},'status':result['status'],'issues':result['issues']??[]};changed();}
     return result['issues'] as List? ?? [];
   });
+  /// 6 Dec (Aman): jobs the Captain chose to start before their window (after the warning).
+  final Set<String> earlyOk = {};
+  bool _opened(Map<String, dynamic> o) => o['arrivedAt'] != null || o['startedEarly'] == true || earlyOk.contains(o['id']);
+  /// The booked window hasn't opened yet: null when it has, else its start.
+  DateTime? opensAt(String id) { final s = _date(liveOrders[id]?['slotStart']); return s != null && s.isAfter(DateTime.now()) ? s : null; }
   Future<void> liveProgress(String action,{bool acknowledgePhotoIssues=false,bool skipPhotoAi=false}) async {
     final orderId=current.id;
     if(orderId.isEmpty)throw StateError('Open your assigned job first.');
     _workflowOrderId=orderId;
     if(action=='start'||action=='finish')await flushEvidence(action=='finish');
-    await _call(() => live!.call('updateWashProgress', {'orderId':orderId, 'action': action,if(action=='finish')'acknowledgePhotoIssues':acknowledgePhotoIssues,if(action=='finish'&&skipPhotoAi)...{'skipPhotoAi':true,'aiPhotoConsent':false,'aiPhotoConsentVersion':aiPhotoConsentVersion}}));
+    await _call(() => live!.call('updateWashProgress', {'orderId':orderId, 'action': action,if(earlyOk.contains(orderId)||opensAt(orderId)!=null)'early':true,if(action=='finish')'acknowledgePhotoIssues':acknowledgePhotoIssues,if(action=='finish'&&skipPhotoAi)...{'skipPhotoAi':true,'aiPhotoConsent':false,'aiPhotoConsentVersion':aiPhotoConsentVersion}}));
   }
   Future<void> liveVehicleHelp(String reason)=>_call(()=>live!.call('updateVehicleHelp',{'orderId':current.id,'action':'request','value':reason}));
   Future<void> liveEvidence({required bool after, required int side, required Uint8List bytes}) =>

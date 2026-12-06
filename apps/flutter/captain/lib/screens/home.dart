@@ -713,8 +713,12 @@ class _DayPlanState extends State<DayPlan> {
         if(store.isLive){store.resumeWork(router,orderId:j.id);}else{router.go(N.goToVehicle);}
       case JobStatus.next:
         // Captain chose to do this one first: it becomes the current job.
-        store.startJob(j.id);
-        if(store.isLive){store.resumeWork(router,orderId:j.id);}else{router.go(N.goToVehicle);}
+        // 6 Dec (Aman): before its window, warn but allow (confirmEarlyStart).
+        confirmEarlyStart(context, j.id).then((ok) {
+          if (!ok || !mounted) return;
+          store.startJob(j.id);
+          if(store.isLive){store.resumeWork(router,orderId:j.id);}else{router.go(N.goToVehicle);}
+        });
     }
   }
 
@@ -2039,6 +2043,7 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
               size: ButtonSize.captain,
               onTap: () async {
                 if (store.isLive) {
+                  if (!await confirmEarlyStart(context, store.current.id) || !context.mounted) return;
                   // Arrival is saved on the server; then the before photos.
                   if (!store.currentArrived) {
                     try {
@@ -2778,4 +2783,38 @@ class _ReviewStatusCardState extends State<ReviewStatusCard> {
       ),
     );
   }
+}
+
+
+/// 6 Dec 2026 (Aman): a Captain who reaches a car before its booked window may start
+/// anyway, after a warning that the vehicle might not be there. Only on the booking's
+/// own day; a job on a later day says when it can start.
+Future<bool> confirmEarlyStart(BuildContext context, String id) async {
+  final store = context.store;
+  if (!store.isLive || store.earlyOk.contains(id)) return true;
+  final opens = store.opensAt(id);
+  if (opens == null) return true;
+  final now = DateTime.now();
+  final clock = '${opens.hour % 12 == 0 ? 12 : opens.hour % 12}:${opens.minute.toString().padLeft(2, '0')} ${opens.hour < 12 ? 'AM' : 'PM'}';
+  if (opens.year != now.year || opens.month != now.month || opens.day != now.day) {
+    store.set(() => store.toast = store.t('This booking is on ${Fmt.day(opens)}. You can start it that day.', 'यह बुकिंग ${Fmt.day(opens)} की है। उसी दिन शुरू कर सकते हैं।', 'ఈ బుకింగ్ ${Fmt.day(opens)} నాడు. ఆ రోజు ప్రారంభించవచ్చు.'));
+    return false;
+  }
+  final ok = await showWSheet<bool>(context, height: 360, gutter: WSpace.gutterCaptain, builder: (sheet) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const WIconBox(WIcon.clock, size: 52, tone: Tone.wait, radius: 26),
+      const SizedBox(height: 14),
+      WText(store.t('Starting before $clock?', '$clock से पहले शुरू करें?', '$clock కంటే ముందే ప్రారంభించాలా?'), WType.section, weight: semibold),
+      const SizedBox(height: 6),
+      WText(store.t('This booking is for $clock. The vehicle might not be there yet. You can still start now; we’ll tell the owner.', 'यह बुकिंग $clock की है। गाड़ी शायद अभी वहाँ न हो। फिर भी अभी शुरू कर सकते हैं; हम मालिक को बता देंगे।', 'ఈ బుకింగ్ $clock కి. వాహనం ఇంకా అక్కడ ఉండకపోవచ్చు. అయినా ఇప్పుడే ప్రారంభించవచ్చు; యజమానికి తెలియజేస్తాం.'), WType.body),
+      const Spacer(),
+      WButton(store.t('Start now', 'अभी शुरू करें', 'ఇప్పుడే ప్రారంభించండి'), size: ButtonSize.captain, onTap: () => Navigator.of(sheet).pop(true)),
+      const SizedBox(height: 8),
+      WButton(store.t('Wait', 'रुकें', 'వేచి ఉండండి'), kind: ButtonKind.outline, size: ButtonSize.captain, onTap: () => Navigator.of(sheet).pop(false)),
+    ],
+  ));
+  if (ok != true) return false;
+  store.set(() => store.earlyOk.add(id));
+  return true;
 }
