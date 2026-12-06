@@ -5,7 +5,7 @@
 **Apps in this push:** Customer **1.0.6 (11)**, Captain **1.0.7 (12)**: your version numbers,
 already above what is in App Review.
 
-**Newer: [AJAY-TODO-2026-12-03.md](AJAY-TODO-2026-12-03.md) is the current to-do list (3 Dec).**
+**Newest: [AJAY-HANDOFF-2026-12-06.md](AJAY-HANDOFF-2026-12-06.md) (6 Dec), then [AJAY-TODO-2026-12-03.md](AJAY-TODO-2026-12-03.md).**
 
 Read this page first. It covers everything since the 13 Nov handoff and is the single list
 of what you need to do. Earlier detail stays in
