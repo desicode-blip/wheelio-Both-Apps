@@ -1184,6 +1184,8 @@ class CaptainStore extends ChangeNotifier {
   bool liveOrdersLoaded = false;
   Map<String, dynamic> liveCaptain = {}, liveConfig = {};
   final Map<String, Map<String, dynamic>> liveOrders = {};
+  /// OP-PAYROLL: WhatsApp photo prompts the Captain already opened (features/payroll_mode.dart).
+  final Set<String> whatsAppDismissed = {};
   List<Job> liveOffers = [];
   final _offerFeed = CaptainOfferFeed();
   Timer? _nextOfferExpiry;
@@ -1500,6 +1502,8 @@ class CaptainStore extends ChangeNotifier {
       offerExpiry.clear();
       offerOutcomes.clear();
       liveOffers=[for(final data in _offerFeed.pending(DateTime.now()))_offerJob(data)];
+      // OP-PAYROLL (7 Dec): a payroll Captain gets planned jobs only, never open job offers.
+      if(liveCaptain['employment']=='payroll')liveOffers=[];
       for (final data in _offerFeed.records) {
         final at = _date(data['expiresAt']);
         if (at != null) offerExpiry[data['orderId'] as String] = at;

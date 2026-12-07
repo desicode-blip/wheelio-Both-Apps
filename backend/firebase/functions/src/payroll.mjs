@@ -522,20 +522,28 @@ export async function sweepPayrollJobs(s) {
   return {late, missed};
 }
 
-// Captain app: records that the before or after photo was handed to WhatsApp, so admin can
-// see which customers got their photos. (Sending itself is a tap in WhatsApp for now; a
-// company WhatsApp Business sender can later send these automatically from the server.)
-export async function recordPayrollWhatsApp(s, auth, data) {
+// Captain app, payroll Captains only: after the four before photos (and again after the four
+// after photos) the app opens the customer's WhatsApp chat with this message ready and the
+// Captain taps Send. The message carries a private link to the FIRST photo of that set; WhatsApp
+// shows the photo as a preview. The link works for 30 days. (Aman, 7 Dec: "Captain's phone now,
+// company later". A company WhatsApp Business sender can later send the photo itself.)
+export const PHOTO_LINK_DAYS = 30;
+export async function payrollPhotoLink(s, auth, data) {
   if (!auth?.uid) fail('unauthenticated', 'Sign in again.');
   const orderId = docId(data.orderId, 'job'), stage = data.stage;
   if (!['before', 'after'].includes(stage)) fail('invalid-argument', 'Choose before or after.');
   const ref = s.db.doc(`orders/${orderId}`);
-  await s.db.runTransaction(async tx => {
-    const o = (await tx.get(ref)).data();
-    if (o?.operatingModel !== 'payroll' || o.captainId !== auth.uid) fail('permission-denied', 'This job is not yours.');
-    tx.update(ref, {[`whatsappPhotos.${stage}`]: Timestamp.fromMillis(s.now()), updatedAt: stamp()});
-  });
-  return {ok: true};
+  const o = (await ref.get()).data();
+  if (o?.operatingModel !== 'payroll' || o.captainId !== auth.uid) fail('permission-denied', 'This job is not yours.');
+  const first = o.evidence?.[`${stage}_0`];
+  if (!first?.path) fail('failed-precondition', `Upload the ${stage} photos first.`);
+  if (!o.customerWhatsApp) fail('failed-precondition', 'This customer has no WhatsApp number. Ask admin to add it.');
+  const url = await s.evidence.signedUrl(first.path, s.now() + PHOTO_LINK_DAYS * 86400000);
+  const text = stage === 'before'
+    ? `WashKrew: Before wash photo of your ${o.vehicleName ?? 'vehicle'} ${o.plate}. ${url}`
+    : `WashKrew: After wash photo of your ${o.vehicleName ?? 'vehicle'} ${o.plate}. Your wash is done. ${url}`;
+  await ref.update({[`whatsappPhotos.${stage}`]: Timestamp.fromMillis(s.now()), updatedAt: stamp()});
+  return {phone: o.customerWhatsApp, text, url};
 }
 
 // ---------- admin alerts ----------

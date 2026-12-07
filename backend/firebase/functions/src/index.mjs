@@ -55,6 +55,9 @@ function service(withPayment = false, withMaps = false) {
       metadata: path => readObjectMetadata(getStorage().bucket().file(path)),
       async read(path,generation){const [bytes]=await getStorage().bucket().file(path,{generation}).download();return bytes;},
       async deletePrefix(prefix) { await getStorage().bucket().deleteFiles({prefix}); },
+      // OP-PAYROLL: a read-only link to one wash photo for the customer's WhatsApp message.
+      // Needs the Functions service account to have Service Account Token Creator on itself.
+      async signedUrl(path,expires){const [url]=await getStorage().bucket().file(path).getSignedUrl({action:'read',expires});return url;},
     },
     accounts:{deleteUser:uid=>getAuth().deleteUser(uid),findByPhone:phone=>getAuth().getUserByPhoneNumber(phone)},
     maps:withMaps?new GoogleRoutes(mapsKey.value()):undefined,
@@ -107,7 +110,7 @@ export const getPayrollDay = callable('getPayrollDay');
 export const assignPayrollJob = callable('assignPayrollJob');
 export const setPayrollLeave = callable('setPayrollLeave');
 export const payrollCantDo = callable('payrollCantDo');
-export const recordPayrollWhatsApp = callable('recordPayrollWhatsApp');
+export const payrollPhotoLink = callable('payrollPhotoLink');
 export const listPayrollAlerts = callable('listPayrollAlerts');
 export const markPayrollAlertRead = callable('markPayrollAlertRead');
 export const listRefundRequests = callable('listRefundRequests');

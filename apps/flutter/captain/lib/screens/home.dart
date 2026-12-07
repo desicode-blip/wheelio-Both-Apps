@@ -1,6 +1,7 @@
 import 'package:washkrew_captain_jobs/washkrew_captain_jobs.dart';
 import '../features/monthly_jobs.dart';
 import '../features/recurring_assignments.dart';
+import '../features/payroll_mode.dart';
 import 'package:washkrew_service_recovery/washkrew_service_recovery.dart' show RecoveryCaseCard;
 import '../features/preview_features.dart' show speakTerms;
 import 'dart:async';
@@ -57,7 +58,8 @@ class _CaptainTabsState extends State<CaptainTabs> {
           Expanded(
             child: switch (router.tab) {
               1 => const JobsTab(),
-              2 => const MoneyTab(),
+              // OP-PAYROLL: salaried Captains see work done, not rupees per wash.
+              2 => store.payrollCaptain ? const PayrollWorkTab() : const MoneyTab(),
               3 => const MeTab(),
               _ => const CaptainHome(),
             },
@@ -2074,6 +2076,16 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
                 WLink(store.t('Can’t get in', 'अंदर नहीं जा पा रहे', 'లోపలికి వెళ్ళలేకపోతున్నాను'), onTap: () => router.go(N.gateProblem)),
                 WLink(store.t('Can’t find vehicle', 'गाड़ी नहीं मिल रही', 'వాహనం కనబడట్లేదు'), onTap: () => router.go(N.cantFind)),
               ],
+            ),
+          ),
+          // OP-PAYROLL: a payroll Captain can hand back a job before arriving.
+          if (store.payrollCaptain && store.feature('cantDoButton', marketplace: false) && store.liveOrders[store.current.id]?['arrivedAt'] == null)
+            Container(
+              color: WColor.white,
+              padding: const EdgeInsets.fromLTRB(WSpace.gutterCaptain, 0, WSpace.gutterCaptain, 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [CantDoJobLink(orderId: store.current.id)],
             ),
           ),
         ],

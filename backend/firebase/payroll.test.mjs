@@ -165,12 +165,17 @@ test('the sweep warns when late, counts same-day completion, and moves unfinishe
   assert.equal(tue.jobs[0].carriedFrom, jobs[1]);
 });
 
-test('the WhatsApp photo hand-off is recorded only by the assigned Captain', async () => {
+test('a payroll Captain gets the WhatsApp message with a link to the first photo', async () => {
   await payrollOn();
+  service.evidence = {signedUrl: async (path, expires) => `https://storage.example/${path}?expires=${expires}`};
   await service.savePayrollCustomer(admin(), customer());
   const job = (await service.getPayrollDay(admin(), {day: '2026-12-07'})).jobs[0].id;
   await service.assignPayrollJob(admin(), {orderId: job, captainId: 'capA'});
-  await service.recordPayrollWhatsApp(captain('capA'), {orderId: job, stage: 'before'});
+  await assert.rejects(service.payrollPhotoLink(captain('capA'), {orderId: job, stage: 'before'}), /Upload the before photos first/);
+  await db.doc(`orders/${job}`).update({evidence: {before_0: {path: 'evidence/job/before_0.jpg'}, before_1: {path: 'evidence/job/before_1.jpg'}}});
+  const r = await service.payrollPhotoLink(captain('capA'), {orderId: job, stage: 'before'});
+  assert.equal(r.phone, '+919876543210');
+  assert.match(r.text, /^WashKrew: Before wash photo of your sedan KA01AB1234\. https:\/\/storage\.example\/evidence\/job\/before_0\.jpg/);
   assert.ok((await db.doc(`orders/${job}`).get()).data().whatsappPhotos.before);
-  await assert.rejects(service.recordPayrollWhatsApp(captain('capB'), {orderId: job, stage: 'after'}), /not yours/);
+  await assert.rejects(service.payrollPhotoLink(captain('capB'), {orderId: job, stage: 'before'}), /not yours/);
 });

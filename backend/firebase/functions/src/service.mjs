@@ -68,7 +68,7 @@ export class WashKrewService {
   assignPayrollJob(auth,data){return payroll.assignPayrollJob(this,auth,data);}
   setPayrollLeave(auth,data){return payroll.setPayrollLeave(this,auth,data);}
   payrollCantDo(auth,data){return payroll.payrollCantDo(this,auth,data);}
-  recordPayrollWhatsApp(auth,data){return payroll.recordPayrollWhatsApp(this,auth,data);}
+  payrollPhotoLink(auth,data){return payroll.payrollPhotoLink(this,auth,data);}
   listPayrollAlerts(auth,data){return payroll.listPayrollAlerts(this,auth,data);}
   markPayrollAlertRead(auth,data){return payroll.markPayrollAlertRead(this,auth,data);}
   sweepPayrollJobs(){return payroll.sweepPayrollJobs(this);}

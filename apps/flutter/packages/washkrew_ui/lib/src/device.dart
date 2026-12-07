@@ -247,6 +247,12 @@ class Device {
     }),
     mode: LaunchMode.externalApplication,
   );
+  /// 7 Dec 2026 (OP-PAYROLL): opens the customer's WhatsApp chat with [text] ready to send.
+  /// [phone] is "+91…"; wa.me needs the digits only. Returns false when nothing opened.
+  static Future<bool> openWhatsApp(String phone, String text) => launchUrl(
+    Uri.https('wa.me', '/${phone.replaceAll(RegExp(r'[^0-9]'), '')}', {'text': text}),
+    mode: LaunchMode.externalApplication,
+  );
   static Future<bool> openLocation(num latitude, num longitude) => launchUrl(
     Uri.https('www.google.com', '/maps/search/', {
       'api': '1',
