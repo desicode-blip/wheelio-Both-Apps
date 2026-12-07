@@ -3,6 +3,7 @@ import {getAuth,setPersistence,browserSessionPersistence,GoogleAuthProvider,sign
 import {getFunctions,httpsCallable,connectFunctionsEmulator} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js';
 import {config} from './config.mjs';
 import {reviewRequirements} from './review-form.mjs';
+import {initPayroll} from './payroll-admin.mjs';
 const $=id=>document.getElementById(id),app=initializeApp(config.firebase,'washkrew-admin'),auth=getAuth(app),functions=getFunctions(app,'asia-south1');
 if(config.emulator){
   if(!['localhost','127.0.0.1'].includes(location.hostname)||!config.firebase.projectId.startsWith('demo-'))throw Error('Emulator configuration is restricted to local demo projects.');
@@ -17,6 +18,8 @@ const call=async(name,data={})=>(await httpsCallable(functions,name,{timeout:300
 const element=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 const date=t=>t?new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(t)+' IST':'—';
 function message(text,error=false){$('message').textContent=text;$('message').className=error?'error':'';$('message').hidden=!text;}
+// 7 Dec 2026 (OP-PAYROLL): operating-model switch and payroll tools. See payroll-admin.mjs.
+const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace')}):null;
 function clearPhotos(){photoURLs.forEach(u=>URL.revokeObjectURL(u));photoURLs=[];}
 function emptyDetail(){clearPhotos();selected=null;$('detail').replaceChildren(element('div','Select an application to review its submitted details.','empty'));}
 async function login(fresh=false){try{message('');const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});if(fresh&&auth.currentUser)await reauthenticateWithPopup(auth.currentUser,provider);else await signInWithPopup(auth,provider);if(fresh)message('Google session verified.');}catch(e){message(e.message||'Google sign-in did not finish.',true);}}
@@ -111,7 +114,8 @@ onAuthStateChanged(auth,async user=>{
   generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signout').hidden=!user;$('signin').hidden=!!user;$('workspace').hidden=true;
   reportGeneration++;reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('refund-workspace').hidden=true;$('refund-requests').replaceChildren();$('pricing-workspace').hidden=true;$('pricing-editor').replaceChildren();refundGeneration++;pricingGeneration++;
   $('identity-workspace').hidden=true;$('identity-checks').replaceChildren();$('deletion-workspace').hidden=true;$('deletion-requests').replaceChildren();deletionGeneration++;
-  if(user){await loadList();if(!$('workspace').hidden){await loadDeletionRequests();await loadIdentityReviews();await loadWashReports();await loadRefundRequests();await loadVehiclePricing();}}else message('');
+  payrollPortal?.hide();
+  if(user){await loadList();if(!$('workspace').hidden){await payrollPortal?.show();await loadDeletionRequests();await loadIdentityReviews();await loadWashReports();await loadRefundRequests();await loadVehiclePricing();}}else message('');
 });
 
 
