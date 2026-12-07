@@ -1,0 +1,54 @@
+# Weekly GPT red-team of the backend (security rules, Cloud Functions, admin portal).
+# GPT reads source code only. It never connects to Firebase or real data.
+# The report arrives as a GitHub issue labelled gpt-safety-check.
+# Runs on GitHub's servers, never on anyone's laptop. Guide: docs/GPT-QA-SAFETY-NET.md
+name: GPT weekly safety check
+
+on:
+  schedule:
+    # Every Monday 03:00 India time (Sunday 21:30 UTC), when nobody is working.
+    # GitHub only runs schedules from the repository's default branch.
+    - cron: '30 21 * * 0'
+  workflow_dispatch:
+    inputs:
+      focus:
+        description: 'Optional: what GPT should look at hardest (for example "wallet refunds" or "Captain photo upload")'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: gpt-safety-check
+  cancel-in-progress: false
+
+jobs:
+  red-team:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Test the branch the team is working on, not only the default branch.
+          ref: ${{ vars.GPT_QA_BRANCH || 'staging' }}
+          sparse-checkout: |
+            firebase.json
+            backend/firebase/firestore.rules
+            backend/firebase/storage.rules
+            backend/firebase/functions/src
+            apps/admin/public
+            tools/gpt-qa
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Ask GPT to try to break the backend
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FOCUS: ${{ inputs.focus }}
+          GPT_QA_ENABLED: ${{ vars.GPT_QA_ENABLED }}
+          GPT_QA_ALLOW_PUBLIC: ${{ vars.GPT_QA_ALLOW_PUBLIC }}
+          GPT_QA_SAFETY_MODEL: ${{ vars.GPT_QA_SAFETY_MODEL }}
+          GPT_QA_SAFETY_EFFORT: ${{ vars.GPT_QA_SAFETY_EFFORT }}
+        run: node tools/gpt-qa/safety-check.mjs
