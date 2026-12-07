@@ -1,6 +1,7 @@
 import {checkoutIdentity} from './checkout-identity.mjs';
 import {earningsPolicy,capturedEarnings,platformCommission} from './earning-policy.mjs';
 import {getVehiclePricing,updateVehiclePricing} from './vehicle-pricing.mjs';
+import * as payroll from './payroll.mjs';
 import {prepareRefundRequest,listRefundRequests,reviewRefundRequest} from './refund-requests.mjs';
 import {migrateLegacyValue,migrateAfterCommit} from './coupon-migration.mjs';
 import {couponValue} from './coupon-ledger.mjs';
@@ -38,6 +39,8 @@ const text = (value, min, max, label) => {
 const stamp = () => FieldValue.serverTimestamp();
 const active = ['searching', 'onTheWay', 'washing', 'photosReady', 'disputed'];
 const canTakeJobs=c=>c?.approved&&!['blocked','refresher'].includes(c.workStatus);
+// 7 Dec (OP-PAYROLL): payroll Captains only do planned jobs; they never count as open-market capacity or get offers.
+const canTakeMarketJobs=c=>canTakeJobs(c)&&c.employment!=='payroll';
 const id = (value, label = 'reference') => text(value, 1, 100, label).match(/^[A-Za-z0-9_-]+$/)?.[0] || fail('invalid-argument', `Invalid ${label}.`);
 const dateMillis = value => value?.toMillis?.() ?? (typeof value === 'number' ? value : 0);
 const hash = value => createHash('sha256').update(value).digest('hex').slice(0, 32);
@@ -51,6 +54,24 @@ export class WashKrewService {
   reviewRefundRequest(auth,data){return reviewRefundRequest(this,auth,data);}
   getVehiclePricing(auth,data){return getVehiclePricing(this,auth,data);}
   updateVehiclePricing(auth,data){return updateVehiclePricing(this,auth,data);}
+  // 7 Dec 2026 (OP-PAYROLL): payroll Captain mode. See payroll.mjs and docs/v2/OP-PAYROLL.md.
+  setOperatingModel(auth,data){return payroll.setOperatingModel(this,auth,data);}
+  getPayrollOverview(auth,data){return payroll.getPayrollOverview(this,auth,data);}
+  savePayrollSettings(auth,data){return payroll.savePayrollSettings(this,auth,data);}
+  setCaptainEmployment(auth,data){return payroll.setCaptainEmployment(this,auth,data);}
+  savePayrollCustomer(auth,data){return payroll.savePayrollCustomer(this,auth,data);}
+  listPayrollCustomers(auth,data){return payroll.listPayrollCustomers(this,auth,data);}
+  listPayrollBills(auth,data){return payroll.listPayrollBills(this,auth,data);}
+  recordPayrollPayment(auth,data){return payroll.recordPayrollPayment(this,auth,data);}
+  markPayrollReminder(auth,data){return payroll.markPayrollReminder(this,auth,data);}
+  getPayrollDay(auth,data){return payroll.getPayrollDay(this,auth,data);}
+  assignPayrollJob(auth,data){return payroll.assignPayrollJob(this,auth,data);}
+  setPayrollLeave(auth,data){return payroll.setPayrollLeave(this,auth,data);}
+  payrollCantDo(auth,data){return payroll.payrollCantDo(this,auth,data);}
+  recordPayrollWhatsApp(auth,data){return payroll.recordPayrollWhatsApp(this,auth,data);}
+  listPayrollAlerts(auth,data){return payroll.listPayrollAlerts(this,auth,data);}
+  markPayrollAlertRead(auth,data){return payroll.markPayrollAlertRead(this,auth,data);}
+  sweepPayrollJobs(){return payroll.sweepPayrollJobs(this);}
   previewCoupon(auth,data){return previewCoupon(this,auth,data);}
   listWashReports(auth,data){return listWashReports(this,auth,data);}
   reviewWashReport(auth,data){return reviewWashReport(this,auth,data);}
@@ -171,7 +192,7 @@ export class WashKrewService {
     }
     const captains=await this.db.collection('captains').where('approved','==',true).where('societyIds','array-contains',societyId).get();
     const slots=await Promise.all((cfg.slotWindows??[]).map(async w=>{
-      const count=captains.docs.filter(c=>canTakeJobs(c.data())&&c.id!==_auth?.uid&&c.data().paymentMode===cfg.paymentMode&&this.worksWindow(c.data(),w,data.day)&&areaFits(c.data(),{societyId,area:cfg.societies.find(s=>s.id===societyId)?.area},cfg.societies)).length;
+      const count=captains.docs.filter(c=>canTakeMarketJobs(c.data())&&c.id!==_auth?.uid&&c.data().paymentMode===cfg.paymentMode&&this.worksWindow(c.data(),w,data.day)&&areaFits(c.data(),{societyId,area:cfg.societies.find(s=>s.id===societyId)?.area},cfg.societies)).length;
       const capacity=Math.min(count,Number.isInteger(cfg.capacityPerSlot)?cfg.capacityPerSlot:count);
       const ref=this.db.doc(`slotCapacity/${capacityKey(societyId,data.day,w.startHour,cfg.paymentMode)}`),reserved=(await ref.get()).data()?.reserved??0;
       return {...w,available:!!cfg.bookingsEnabled&&reserved<capacity&&day+w.endHour*3600000>this.now()};
@@ -296,7 +317,7 @@ export class WashKrewService {
       const areaChoices=areaPolicy(config)?await areaCapacity(this,tx,{id:bookingId,day:data.day,customerId:uid,paymentMode:config.paymentMode,coverageLocation:data.vehiclePosition},windows):null;
       const availableIndex = windows.findIndex((w,i) => {
         if(areaChoices)return !!areaChoices[i];
-        const available = captains.docs.filter(c => canTakeJobs(c.data())&&c.id !== uid && c.data().paymentMode === config.paymentMode && this.worksWindow(c.data(), w,data.day)&&areaFits(c.data(),{societyId,area:society.area},config.societies)).length;
+        const available = captains.docs.filter(c => canTakeMarketJobs(c.data())&&c.id !== uid && c.data().paymentMode === config.paymentMode && this.worksWindow(c.data(), w,data.day)&&areaFits(c.data(),{societyId,area:society.area},config.societies)).length;
         return (slots[i].data()?.reserved ?? 0) < Math.min(available, Number.isInteger(config.capacityPerSlot) ? config.capacityPerSlot : available);
       });
       if (availableIndex < 0) fail('resource-exhausted', 'No captain capacity is available in those time windows. Choose another time.');
@@ -521,7 +542,7 @@ export class WashKrewService {
     const areaChoices=o.coveragePolicy==='captainAreaV1'?await areaCapacity(this,tx,{...o,id:ref.id},windows):null;
     const selected = windows.findIndex((w,i)=>{
       if(areaChoices)return !!areaChoices[i]&&windowTimes(o.day,w).end>this.now();
-      const count=captains.docs.filter(c=>canTakeJobs(c.data())&&c.id!==o.customerId&&c.data().paymentMode===o.paymentMode&&this.worksWindow(c.data(),w,o.day)&&areaFits(c.data(),o,cfg.societies)).length;
+      const count=captains.docs.filter(c=>canTakeMarketJobs(c.data())&&c.id!==o.customerId&&c.data().paymentMode===o.paymentMode&&this.worksWindow(c.data(),w,o.day)&&areaFits(c.data(),o,cfg.societies)).length;
       return windowTimes(o.day,w).end>this.now() && (slots[i].data()?.reserved??0)<Math.min(count,Number.isInteger(cfg?.capacityPerSlot)?cfg.capacityPerSlot:count);
     });
     const canReserve=!rejectionReason&&o.status==='pendingPayment'&&dateMillis(o.paymentExpiresAt)>this.now()&&cfg?.bookingsEnabled===true&&selected>=0;
@@ -595,7 +616,7 @@ export class WashKrewService {
       // Online is the Captain's availability choice. A paused mobile app cannot
       // maintain a 60-second Dart timer; it must still receive a coarse push.
       // Claim independently rechecks authenticated eligibility and capacity.
-      return canTakeJobs(c)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&c.online&&d.id!==o.customerId&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
+      return canTakeMarketJobs(c)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&c.online&&d.id!==o.customerId&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
         !bookings.docs.some(b=>b.id!==bookingId&&b.data().capacityReserved&&!['cancelled','approved'].includes(b.data().status)&&(b.data().captainId??b.data().capacityCaptainId)===d.id&&b.data().paymentMode===o.paymentMode&&dateMillis(b.data().slotStart)<dateMillis(o.slotEnd)&&dateMillis(b.data().slotEnd)>dateMillis(o.slotStart));
     });
     const eligibleIds=new Set(eligible.map(d=>d.id));
@@ -670,7 +691,7 @@ export class WashKrewService {
       const areaChoices=o.coveragePolicy==='captainAreaV1'?await areaCapacity(this,tx,{...o,id:ref.id},windows):null;
       const i=windows.findIndex((w,i)=>{
         if(areaChoices)return !!areaChoices[i];
-        const count=captains.docs.filter(c=>canTakeJobs(c.data())&&c.id!==o.customerId&&c.data().paymentMode===o.paymentMode&&this.worksWindow(c.data(),w,o.day)&&areaFits(c.data(),o,cfg?.societies)).length;
+        const count=captains.docs.filter(c=>canTakeMarketJobs(c.data())&&c.id!==o.customerId&&c.data().paymentMode===o.paymentMode&&this.worksWindow(c.data(),w,o.day)&&areaFits(c.data(),o,cfg?.societies)).length;
         return (slots[i].data()?.reserved??0)<Math.min(count,Number.isInteger(cfg?.capacityPerSlot)?cfg.capacityPerSlot:count);
       });
       if(i<0)return 'wait';
@@ -708,7 +729,7 @@ export class WashKrewService {
       const areaChoices=o.coveragePolicy==='captainAreaV1'?await areaCapacity(this,tx,{...o,id:ref.id},windows):null;
       const i=windows.findIndex((w,i)=>{
         if(areaChoices)return !!areaChoices[i];
-        const count=captains.docs.filter(c=>canTakeJobs(c.data())&&c.id!==o.customerId&&c.data().paymentMode===o.paymentMode&&this.worksWindow(c.data(),w,o.day)&&areaFits(c.data(),o,cfg.data()?.societies)).length;
+        const count=captains.docs.filter(c=>canTakeMarketJobs(c.data())&&c.id!==o.customerId&&c.data().paymentMode===o.paymentMode&&this.worksWindow(c.data(),w,o.day)&&areaFits(c.data(),o,cfg.data()?.societies)).length;
         return (slots[i].data()?.reserved??0)<Math.min(count,cfg.data()?.capacityPerSlot??count);
       });
       if(i<0)return;
@@ -841,7 +862,7 @@ export class WashKrewService {
         tx.get(this.db.doc(`jobOffers/${hash(`${orderId}:${uid}`)}`)), tx.get(this.db.collection('jobOffers').where('orderId','==',orderId))]);
       const o = booking.data(), c = captain.data(), f = offer.data();
       if(o?.captainId===uid&&['onTheWay','washing','photosReady'].includes(o.status))return;
-      if (!canTakeJobs(c) || !c.online || !(o?.coveragePolicy==='captainAreaV1'?covers(c,o.coverageLocation):c.societyIds?.includes(o?.societyId)) || c.paymentMode !== o?.paymentMode) fail('permission-denied', 'You are not available for this booking.');
+      if (!canTakeMarketJobs(c) || !c.online || !(o?.coveragePolicy==='captainAreaV1'?covers(c,o.coverageLocation):c.societyIds?.includes(o?.societyId)) || c.paymentMode !== o?.paymentMode) fail('permission-denied', 'You are not available for this booking.');
       if (!o || o.customerId === uid || o.status !== 'searching' || o.paymentStatus !== 'captured') fail('failed-precondition', 'This job is no longer available.');
       if (dateMillis(o.slotEnd)<=this.now() || !this.worksWindow(c,o) || dateMillis(f?.slotStart)!==dateMillis(o.slotStart)) fail('failed-precondition','This time window is no longer available.');
       const assigned = await tx.get(this.db.collection('orders').where('captainId','==',uid).where('status','in',['onTheWay','washing','photosReady']));
@@ -1214,6 +1235,8 @@ export class WashKrewService {
   async checkBookingDeadline(orderId){
     const ref=this.db.doc(`orders/${id(orderId)}`),o=(await ref.get()).data();
     if(!o)return;
+    // Payroll jobs are never cancelled or refunded here: sweepPayrollJobs moves them to the next day.
+    if(o.operatingModel==='payroll'&&o.status!=='photosReady')return;
     if(o.status==='photosReady'&&o.autoApproveAt&&dateMillis(o.autoApproveAt)<=this.now())return this.approve(null,{orderId},{automatic:true});
     if(o.status==='searching'&&dateMillis(o.lastSlotEnd??o.slotEnd)<=this.now())return this.cancel({uid:o.customerId},{orderId},{expired:true});
     if(o.status!=='onTheWay'||dateMillis(o.slotEnd)>this.now())return;

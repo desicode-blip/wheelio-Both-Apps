@@ -1,0 +1,569 @@
+// Payroll Captain mode (OP-PAYROLL), 7 Dec 2026, Aman. Written for Ajay's review.
+// Plain-language guide: docs/v2/OP-PAYROLL.md.
+//
+// WashKrew runs in one of two operating models:
+//   - marketplace: today's model. Customers book and pay in the app, jobs are offered to
+//     nearby Captains and the first to accept gets the job.
+//   - payroll: salaried Captains. Admin creates the customers, customers pay a fixed monthly
+//     package in advance to the company UPI ID, and admin plans each day's jobs.
+//
+// Two switches decide what is on:
+//   1. config/operations.operatingModel (set from the admin portal) turns the payroll tools
+//      on for the whole business (customers, payments due, day planner, missed-job sweep).
+//   2. captains/{uid}.employment ('payroll' or 'marketplace') decides which features a
+//      Captain's app shows. A payroll Captain sees planned jobs only, no job offers, no
+//      per-job earnings and no penalties. A regular Captain is unchanged.
+//
+// Payroll jobs are ordinary documents in `orders` with operatingModel: 'payroll', so the
+// Captain app's existing wash flow (arrive, selfie, before/after photos, finish) works as is.
+//   status 'planned'  = created for the day, no Captain yet
+//   status 'onTheWay' = assigned to a payroll Captain (same status the app already knows)
+//   status 'missed'   = not finished by the end of the workday; a copy is made for the next day
+// A job counts as done if it is finished on the same day (Aman, 7 Dec). The time window is
+// still shown to the Captain as a target, and admin gets a "late" alert when it passes.
+
+import {FieldValue, Timestamp} from 'firebase-admin/firestore';
+import {randomUUID} from 'node:crypto';
+import {requireCaptainReviewer} from './captain-review.mjs';
+
+export class PayrollError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+const fail = (code, message) => { throw new PayrollError(code, message); };
+const stamp = () => FieldValue.serverTimestamp();
+const millis = v => v?.toMillis?.() ?? (typeof v === 'number' ? v : 0);
+
+export const MODELS = ['marketplace', 'payroll'];
+export const DEFAULT_WORKDAY_END_HOUR = 23;
+
+// What each model turns on. The apps read `features` from config/operations (business-wide)
+// and captainFeatures() from the Captain's own record (per Captain).
+export const MODEL_FEATURES = {
+  marketplace: {
+    customerSelfSignup: true, inAppPayment: true, openJobOffers: true,
+    adminCustomers: false, monthlyUpiBilling: false, dayPlanner: false, missedJobSweep: false,
+  },
+  payroll: {
+    customerSelfSignup: false, inAppPayment: false, openJobOffers: false,
+    adminCustomers: true, monthlyUpiBilling: true, dayPlanner: true, missedJobSweep: true,
+  },
+};
+export function captainFeatures(employment) {
+  const payroll = employment === 'payroll';
+  return {
+    jobOffers: !payroll,            // ring for nearby open jobs
+    perJobEarnings: !payroll,       // rupees per wash in Money tab
+    latePenalties: !payroll,        // ₹1/min late, cancel fees
+    plannedJobs: payroll,           // jobs come from the admin day planner
+    cantDoButton: payroll,          // "Can't do this job" hands it back for reassignment
+    customerWhatsAppPhotos: payroll,// first before and first after photo go to the customer on WhatsApp
+  };
+}
+
+// ---------- small helpers ----------
+const text = (v, min, max, label) => {
+  if (typeof v !== 'string' || v.trim().length < min || v.trim().length > max) fail('invalid-argument', `Check ${label}.`);
+  return v.trim();
+};
+const optionalText = (v, max, label) => (v === undefined || v === null || v === '') ? '' : text(v, 0, max, label);
+const docId = (v, label = 'reference') => {
+  const s = text(v, 1, 120, label);
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) fail('invalid-argument', `Invalid ${label}.`);
+  return s;
+};
+const isDay = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z'));
+const isMonth = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+const istMillis = (day, hour, minute = 0) => Date.parse(`${day}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+05:30`);
+export const istDay = ms => new Date(ms + 19800000).toISOString().slice(0, 10);
+export const nextDay = day => new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+// ISO weekday 1 (Mon) .. 7 (Sun), same numbering as monthly plans.
+export const weekday = day => { const d = new Date(day + 'T00:00:00Z').getUTCDay(); return d === 0 ? 7 : d; };
+const normalPhone = v => {
+  const digits = String(v ?? '').replace(/\D/g, '');
+  const ten = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+  if (!/^[6-9]\d{9}$/.test(ten)) fail('invalid-argument', 'Enter a 10-digit Indian mobile number.');
+  return '+91' + ten;
+};
+const plateKey = plate => plate.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+const hours = (start, end) => Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end <= 24 && start < end;
+
+async function config(s) { return (await s.db.doc('config/operations').get()).data() ?? {}; }
+async function settings(s) { return (await s.db.doc('privateConfig/payroll').get()).data() ?? {}; }
+function workdayEnd(cfg, society, order) {
+  const h = order?.workdayEndHour ?? society?.workdayEndHour ?? cfg.workdayEndHour ?? DEFAULT_WORKDAY_END_HOUR;
+  return Number.isInteger(h) && h > 0 && h <= 24 ? h : DEFAULT_WORKDAY_END_HOUR;
+}
+async function requirePayrollModel(s) {
+  const cfg = await config(s);
+  if (cfg.operatingModel !== 'payroll') fail('failed-precondition', 'Switch the operating model to Payroll first.');
+  return cfg;
+}
+
+// ---------- the model switch ----------
+export async function setOperatingModel(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
+  const model = data.model, note = text(data.note, 5, 500, 'the change note');
+  if (!MODELS.includes(model)) fail('invalid-argument', 'Choose Payroll or Marketplace.');
+  const ref = s.db.doc('config/operations');
+  await s.db.runTransaction(async tx => {
+    const before = (await tx.get(ref)).data() ?? {};
+    const from = before.operatingModel ?? 'marketplace';
+    if (from === model) return;
+    // Jobs that already exist keep the model they were created under; this only changes
+    // what new customers, new jobs and the apps' feature switches use from now on.
+    tx.set(ref, {operatingModel: model, features: MODEL_FEATURES[model], operatingModelChangedAt: stamp()}, {merge: true});
+    tx.create(s.db.doc(`operatingModelChanges/${randomUUID()}`), {from, to: model, note, reviewer, createdAt: stamp()});
+  });
+  return {model, features: MODEL_FEATURES[model]};
+}
+
+export async function getPayrollOverview(s, auth) {
+  await requireCaptainReviewer(s, auth);
+  const [cfg, set, captains] = await Promise.all([config(s), settings(s), s.db.collection('captains').where('approved', '==', true).limit(200).get()]);
+  const model = cfg.operatingModel ?? 'marketplace';
+  return {
+    model, features: MODEL_FEATURES[model],
+    settings: {
+      upiId: set.upiId ?? '', payeeName: set.payeeName ?? 'WashKrew', billingDay: set.billingDay ?? 1,
+      reminderTemplate: set.reminderTemplate ?? DEFAULT_REMINDER, alertEmails: set.alertEmails ?? [], alertWhatsApp: set.alertWhatsApp ?? [],
+      workdayEndHour: cfg.workdayEndHour ?? DEFAULT_WORKDAY_END_HOUR,
+    },
+    societies: (cfg.societies ?? []).map(x => ({id: x.id, name: x.name, workdayEndHour: x.workdayEndHour ?? null})),
+    captains: captains.docs.map(d => ({id: d.id, name: d.data().name ?? 'Captain', employment: d.data().employment ?? 'marketplace'})),
+  };
+}
+
+export const DEFAULT_REMINDER = 'Hi {name}, your WashKrew car care for {month} is ₹{amount}. Please pay to UPI {upi}: {link}. Thank you!';
+
+export async function savePayrollSettings(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
+  const upiId = text(data.upiId, 3, 100, 'the UPI ID');
+  if (!/^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$/.test(upiId)) fail('invalid-argument', 'Enter a UPI ID like name@bank.');
+  const payeeName = text(data.payeeName, 2, 80, 'the payee name');
+  const billingDay = data.billingDay;
+  if (!Number.isInteger(billingDay) || billingDay < 1 || billingDay > 28) fail('invalid-argument', 'Choose a billing day from 1 to 28.');
+  const reminderTemplate = text(data.reminderTemplate ?? DEFAULT_REMINDER, 10, 600, 'the reminder message');
+  const workdayEndHour = data.workdayEndHour;
+  if (!Number.isInteger(workdayEndHour) || workdayEndHour < 12 || workdayEndHour > 24) fail('invalid-argument', 'Choose a workday end from 12 noon to midnight.');
+  const emails = Array.isArray(data.alertEmails) ? data.alertEmails.map(e => String(e).trim().toLowerCase()).filter(Boolean) : [];
+  if (emails.length > 5 || emails.some(e => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))) fail('invalid-argument', 'Check the alert email addresses.');
+  const whatsapp = Array.isArray(data.alertWhatsApp) ? data.alertWhatsApp.filter(Boolean).map(normalPhone) : [];
+  if (whatsapp.length > 5) fail('invalid-argument', 'Add at most 5 WhatsApp numbers.');
+  await s.db.doc('privateConfig/payroll').set({upiId, payeeName, billingDay, reminderTemplate, alertEmails: emails, alertWhatsApp: whatsapp, updatedBy: reviewer.email, updatedAt: stamp()}, {merge: true});
+  await s.db.doc('config/operations').set({workdayEndHour}, {merge: true});
+  return {ok: true};
+}
+
+export async function setCaptainEmployment(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
+  const captainId = docId(data.captainId, 'Captain'), employment = data.employment;
+  if (!MODELS.includes(employment)) fail('invalid-argument', 'Choose Payroll or Marketplace.');
+  const ref = s.db.doc(`captains/${captainId}`);
+  await s.db.runTransaction(async tx => {
+    const c = (await tx.get(ref)).data();
+    if (!c?.approved) fail('failed-precondition', 'Approve this Captain before choosing payroll.');
+    // The Captain app reads `features` from its own record and changes at once.
+    tx.update(ref, {employment, features: captainFeatures(employment), employmentChangedAt: stamp(), employmentChangedBy: reviewer.email, updatedAt: stamp()});
+  });
+  return {employment, features: captainFeatures(employment)};
+}
+
+// ---------- customers created by admin ----------
+function vehicles(list) {
+  if (!Array.isArray(list) || list.length < 1 || list.length > 6) fail('invalid-argument', 'Add 1 to 6 vehicles.');
+  return list.map(v => ({
+    plate: text(v?.plate, 4, 15, 'the number plate').toUpperCase(),
+    vehicleKind: text(v?.vehicleKind ?? 'car', 2, 30, 'the vehicle type'),
+    name: optionalText(v?.name, 60, 'the vehicle name'),
+    parking: optionalText(v?.parking, 60, 'the parking slot'),
+  }));
+}
+function plan(p) {
+  const weekdays = [...new Set(p?.weekdays ?? [])].sort();
+  if (!weekdays.length || weekdays.some(d => !Number.isInteger(d) || d < 1 || d > 7)) fail('invalid-argument', 'Choose the wash days.');
+  if (!hours(p.startHour, p.endHour)) fail('invalid-argument', 'Choose a valid time window.');
+  return {weekdays, startHour: p.startHour, endHour: p.endHour, washKind: text(p.washKind ?? 'wetOutside', 2, 40, 'the wash type')};
+}
+
+export async function savePayrollCustomer(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth);
+  const cfg = await requirePayrollModel(s);
+  const id = data.id ? docId(data.id, 'customer') : 'pc_' + randomUUID().replace(/-/g, '').slice(0, 16);
+  const society = (cfg.societies ?? []).find(x => x.id === data.societyId);
+  const monthlyPricePaise = data.monthlyPricePaise;
+  if (!Number.isSafeInteger(monthlyPricePaise) || monthlyPricePaise < 100 || monthlyPricePaise > 10000000) fail('invalid-argument', 'Enter the monthly package price.');
+  if (!isDay(data.startDate)) fail('invalid-argument', 'Choose the start date.');
+  const status = data.status ?? 'active';
+  if (!['active', 'paused', 'stopped'].includes(status)) fail('invalid-argument', 'Choose the customer status.');
+  const record = {
+    name: text(data.name, 2, 80, 'the name'), phone: normalPhone(data.phone),
+    societyId: society?.id ?? null, societyName: society?.name ?? text(data.societyName, 2, 100, 'the society'),
+    tower: optionalText(data.tower, 40, 'the tower'), flat: optionalText(data.flat, 40, 'the flat'),
+    vehicles: vehicles(data.vehicles), plan: plan(data.plan), monthlyPricePaise, startDate: data.startDate, status,
+    notes: optionalText(data.notes, 1000, 'the notes'), updatedBy: reviewer.email, updatedAt: stamp(),
+  };
+  const ref = s.db.doc(`payrollCustomers/${id}`);
+  await s.db.runTransaction(async tx => {
+    const before = await tx.get(ref);
+    if (data.id && !before.exists) fail('not-found', 'This customer no longer exists.');
+    // One account per phone number, so a customer who installs the app later is linked once.
+    const same = await tx.get(s.db.collection('payrollCustomers').where('phone', '==', record.phone).limit(2));
+    if (same.docs.some(d => d.id !== id)) fail('already-exists', 'A customer with this phone number already exists.');
+    tx.set(ref, before.exists ? record : {...record, createdBy: reviewer.email, createdAt: stamp()}, {merge: true});
+  });
+  return {id};
+}
+
+export async function listPayrollCustomers(s, auth, data) {
+  await requireCaptainReviewer(s, auth);
+  let q = s.db.collection('payrollCustomers');
+  if (['active', 'paused', 'stopped'].includes(data?.status)) q = q.where('status', '==', data.status);
+  const snap = await q.limit(500).get();
+  return {customers: snap.docs.map(d => ({id: d.id, ...plain(d.data())})).sort((a, b) => a.name.localeCompare(b.name))};
+}
+function plain(o) {
+  const out = {};
+  for (const [k, v] of Object.entries(o)) out[k] = v?.toMillis ? v.toMillis() : v;
+  return out;
+}
+
+// ---------- monthly bills, paid in advance to the company UPI ID ----------
+// One bill per customer per month: payrollBills/{customerId}_{YYYY-MM}. Opening the
+// Payments page for a month creates any missing bills for customers active that month.
+export async function listPayrollBills(s, auth, data) {
+  await requireCaptainReviewer(s, auth);
+  await requirePayrollModel(s);
+  const month = data?.month;
+  if (!isMonth(month)) fail('invalid-argument', 'Choose a month.');
+  const set = await settings(s);
+  const monthEnd = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).toISOString().slice(0, 10);
+  const customers = await s.db.collection('payrollCustomers').where('status', '==', 'active').limit(500).get();
+  const batch = s.db.batch();
+  let created = 0;
+  const existing = new Map((await s.db.collection('payrollBills').where('month', '==', month).limit(1000).get()).docs.map(d => [d.id, d]));
+  for (const c of customers.docs) {
+    const cust = c.data(), id = `${c.id}_${month}`;
+    if (cust.startDate > monthEnd || existing.has(id)) continue;
+    batch.create(s.db.doc(`payrollBills/${id}`), {
+      customerId: c.id, month, amountPaise: cust.monthlyPricePaise, paidPaise: 0, status: 'due',
+      dueOn: `${month}-${String(set.billingDay ?? 1).padStart(2, '0')}`, payments: [], reminders: [], createdAt: stamp(), updatedAt: stamp(),
+    });
+    created++;
+  }
+  if (created) await batch.commit();
+  const [bills, all] = await Promise.all([
+    s.db.collection('payrollBills').where('month', '==', month).limit(1000).get(),
+    s.db.collection('payrollCustomers').limit(500).get(),
+  ]);
+  const people = new Map(all.docs.map(d => [d.id, d.data()]));
+  // Earlier unpaid months are shown on the same row so one reminder covers everything due.
+  const older = await s.db.collection('payrollBills').where('status', 'in', ['due', 'partial']).limit(1000).get();
+  const pending = new Map();
+  for (const b of older.docs) if (b.data().month < month) pending.set(b.data().customerId, (pending.get(b.data().customerId) ?? 0) + b.data().amountPaise - b.data().paidPaise);
+  return {
+    month, upiId: set.upiId ?? '', payeeName: set.payeeName ?? 'WashKrew', reminderTemplate: set.reminderTemplate ?? DEFAULT_REMINDER,
+    bills: bills.docs.map(d => {
+      const b = d.data(), c = people.get(b.customerId) ?? {};
+      return {id: d.id, customerId: b.customerId, name: c.name ?? '—', phone: c.phone ?? '', societyName: c.societyName ?? '', flat: [c.tower, c.flat].filter(Boolean).join(' '),
+        month, amountPaise: b.amountPaise, paidPaise: b.paidPaise, earlierDuePaise: pending.get(b.customerId) ?? 0, status: b.status, dueOn: b.dueOn,
+        lastRemindedAt: millis(b.reminders?.at(-1)?.at) || null, payments: (b.payments ?? []).map(p => ({...p, at: millis(p.at)}))};
+    }).sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export async function recordPayrollPayment(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
+  const billId = docId(data.billId, 'bill'), amountPaise = data.amountPaise;
+  if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) fail('invalid-argument', 'Enter the amount received.');
+  if (!isDay(data.paidOn)) fail('invalid-argument', 'Choose the payment date.');
+  const upiRef = optionalText(data.upiRef, 40, 'the UPI reference');
+  const ref = s.db.doc(`payrollBills/${billId}`);
+  return s.db.runTransaction(async tx => {
+    const b = (await tx.get(ref)).data();
+    if (!b) fail('not-found', 'This bill no longer exists.');
+    if (upiRef && (b.payments ?? []).some(p => p.upiRef === upiRef)) fail('already-exists', 'This UPI reference is already recorded.');
+    const paidPaise = b.paidPaise + amountPaise, status = paidPaise >= b.amountPaise ? 'paid' : 'partial';
+    tx.update(ref, {paidPaise, status, payments: [...(b.payments ?? []), {amountPaise, paidOn: data.paidOn, upiRef, recordedBy: reviewer.email, at: Timestamp.fromMillis(s.now())}], updatedAt: stamp()});
+    return {status, paidPaise};
+  });
+}
+
+// The portal opens WhatsApp with the message ready; this only records that it was sent.
+export async function markPayrollReminder(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth);
+  const ref = s.db.doc(`payrollBills/${docId(data.billId, 'bill')}`);
+  await s.db.runTransaction(async tx => {
+    const b = (await tx.get(ref)).data();
+    if (!b) fail('not-found', 'This bill no longer exists.');
+    tx.update(ref, {reminders: [...(b.reminders ?? []).slice(-19), {by: reviewer.email, at: Timestamp.fromMillis(s.now())}], updatedAt: stamp()});
+  });
+  return {ok: true};
+}
+
+// ---------- day planner ----------
+const jobId = (customerId, plate, day) => `pr_${customerId}_${plateKey(plate)}_${day.replace(/-/g, '')}`;
+
+function jobFields(cfg, customerId, cust, vehicle, day) {
+  const society = (cfg.societies ?? []).find(x => x.id === cust.societyId);
+  const end = workdayEnd(cfg, society);
+  const start = istMillis(day, cust.plan.startHour), finish = istMillis(day, cust.plan.endHour);
+  return {
+    operatingModel: 'payroll', payrollCustomerId: customerId,
+    // The customer has no app account yet; this placeholder keeps them separate from app users.
+    customerId: `payroll_${customerId}`, customerFirstName: cust.name.split(' ')[0], captainId: null, captain: null,
+    // Only the assigned Captain can read an order. The app uses this number to open the
+    // customer's WhatsApp chat with the first before photo and the first after photo.
+    customerWhatsApp: cust.phone,
+    ref: `WP-${customerId.slice(3, 9).toUpperCase()}-${day.slice(5).replace('-', '')}`,
+    status: 'planned', paymentStatus: 'monthlyPackage', paymentMode: cfg.paymentMode ?? 'live', captainPayPaise: 0, currency: 'INR',
+    vehicleKind: vehicle.vehicleKind, vehicleName: vehicle.name || vehicle.vehicleKind, plate: vehicle.plate,
+    societyId: cust.societyId, societyName: cust.societyName, tower: cust.tower, floor: '', parking: vehicle.parking, note: cust.notes ?? '',
+    washKind: cust.plan.washKind, day, startHour: cust.plan.startHour, endHour: cust.plan.endHour,
+    slotStart: Timestamp.fromMillis(start), slotEnd: Timestamp.fromMillis(finish), lastSlotEnd: Timestamp.fromMillis(finish),
+    workdayEndAt: Timestamp.fromMillis(istMillis(day, 0) + end * 3600000), retentionDueAt: Timestamp.fromMillis(finish + 90 * 86400000),
+    evidence: {}, capacityReserved: false, createdAt: stamp(), updatedAt: stamp(),
+  };
+}
+
+// Creates the day's jobs from the active customers' plans. Safe to call again: each job
+// has a fixed id (customer + plate + day), so nothing is duplicated.
+export async function generatePayrollDay(s, day) {
+  const cfg = await config(s);
+  if (cfg.operatingModel !== 'payroll') return {created: 0};
+  const customers = await s.db.collection('payrollCustomers').where('status', '==', 'active').limit(500).get();
+  let created = 0;
+  for (const c of customers.docs) {
+    const cust = c.data();
+    if (cust.startDate > day || !cust.plan.weekdays.includes(weekday(day))) continue;
+    for (const v of cust.vehicles) {
+      const ref = s.db.doc(`orders/${jobId(c.id, v.plate, day)}`);
+      try { await ref.create(jobFields(cfg, c.id, cust, v, day)); created++; }
+      catch (e) { if (e.code !== 6 && !/already exists/i.test(e.message)) throw e; }
+    }
+  }
+  return {created};
+}
+
+export async function getPayrollDay(s, auth, data) {
+  await requireCaptainReviewer(s, auth);
+  await requirePayrollModel(s);
+  if (!isDay(data?.day)) fail('invalid-argument', 'Choose a date.');
+  // Only today and future days get new jobs; past days are shown as they were.
+  if (data.day >= istDay(s.now())) await generatePayrollDay(s, data.day);
+  const [jobs, captains, leave] = await Promise.all([
+    s.db.collection('orders').where('day', '==', data.day).where('operatingModel', '==', 'payroll').limit(500).get(),
+    s.db.collection('captains').where('employment', '==', 'payroll').limit(100).get(),
+    s.db.collection('payrollLeave').where('day', '==', data.day).limit(100).get(),
+  ]);
+  const off = new Set(leave.docs.map(d => d.data().captainId));
+  return {
+    day: data.day,
+    captains: captains.docs.map(d => ({id: d.id, name: d.data().name ?? 'Captain', onLeave: off.has(d.id)})),
+    jobs: jobs.docs.map(d => {
+      const o = d.data();
+      return {id: d.id, status: o.status, captainId: o.captainId ?? null, customerName: o.customerFirstName, plate: o.plate, vehicleName: o.vehicleName,
+        societyName: o.societyName, tower: o.tower, parking: o.parking, washKind: o.washKind, startHour: o.startHour, endHour: o.endHour,
+        plannedHour: o.plannedHour ?? null, arrivedAt: millis(o.arrivedAt) || null, finishedAt: millis(o.finishedAt) || null,
+        carriedFrom: o.carriedFrom ?? null, lateAlerted: o.lateAlerted === true};
+    }),
+  };
+}
+
+const unstarted = o => ['planned', 'onTheWay'].includes(o.status) && !o.arrivedAt;
+
+// Drag-and-drop calls this: captainId null puts the job back in the unassigned column.
+// plannedHour is where the job was dropped on the Captain's calendar (a target, not a lock).
+export async function assignPayrollJob(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth);
+  const orderId = docId(data.orderId, 'job'), captainId = data.captainId ? docId(data.captainId, 'Captain') : null;
+  const plannedHour = data.plannedHour ?? null;
+  if (plannedHour !== null && (!Number.isInteger(plannedHour) || plannedHour < 0 || plannedHour > 23)) fail('invalid-argument', 'Drop the job on an hour.');
+  const ref = s.db.doc(`orders/${orderId}`);
+  await s.db.runTransaction(async tx => {
+    const o = (await tx.get(ref)).data();
+    if (o?.operatingModel !== 'payroll') fail('not-found', 'This payroll job no longer exists.');
+    if (!unstarted(o)) fail('failed-precondition', 'The Captain has already started this job.');
+    const next = captainId ? await tx.get(s.db.doc(`captains/${captainId}`)) : null;
+    const leave = captainId ? await tx.get(s.db.doc(`payrollLeave/${captainId}_${o.day}`)) : null;
+    const previous = o.captainId && o.captainId !== captainId ? await tx.get(s.db.doc(`captains/${o.captainId}`)) : null;
+    if (captainId && next.data()?.employment !== 'payroll') fail('failed-precondition', 'Only payroll Captains can be planned.');
+    if (captainId && leave.exists) fail('failed-precondition', 'This Captain is on leave that day.');
+    applyAssignment(tx, ref, o, captainId ? {id: captainId, ...next.data()} : null, previous);
+    tx.update(ref, {plannedHour, plannedBy: reviewer.email});
+  });
+  return {ok: true};
+}
+
+function applyAssignment(tx, ref, o, captain, previousSnap) {
+  if (o.captainId === (captain?.id ?? null)) return;
+  if (previousSnap?.exists) tx.update(previousSnap.ref, {activeJobCount: Math.max(0, (previousSnap.data().activeJobCount ?? 1) - 1), updatedAt: stamp()});
+  if (captain) {
+    tx.update(ref, {captainId: captain.id, captain: {id: captain.id, name: (captain.name ?? 'Captain').split(' ')[0], rating: captain.rating ?? 0, washes: captain.completedWashes ?? 0},
+      status: 'onTheWay', assignedAt: stamp(), updatedAt: stamp()});
+    tx.update(ref.firestore.doc(`captains/${captain.id}`), {activeJobCount: (captain.activeJobCount ?? 0) + 1, updatedAt: stamp()});
+  } else {
+    tx.update(ref, {captainId: null, captain: null, status: 'planned', updatedAt: stamp()});
+  }
+}
+
+// ---------- reassignment, leave and missed jobs ----------
+// Picks the payroll Captain with the fewest jobs that day who is not on leave and not excluded.
+async function pickCaptain(s, day, exclude) {
+  const [captains, leave, jobs] = await Promise.all([
+    s.db.collection('captains').where('employment', '==', 'payroll').limit(100).get(),
+    s.db.collection('payrollLeave').where('day', '==', day).limit(100).get(),
+    s.db.collection('orders').where('day', '==', day).where('operatingModel', '==', 'payroll').limit(500).get(),
+  ]);
+  const off = new Set([...leave.docs.map(d => d.data().captainId), ...exclude]);
+  const load = new Map();
+  for (const j of jobs.docs) if (j.data().captainId) load.set(j.data().captainId, (load.get(j.data().captainId) ?? 0) + 1);
+  const free = captains.docs.filter(c => c.data().approved && !off.has(c.id) && !['blocked'].includes(c.data().workStatus))
+    .sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0));
+  return free[0] ? {id: free[0].id, ...free[0].data()} : null;
+}
+
+// Same day first: another payroll Captain. If nobody is free, the job moves to the next day.
+export async function reassignPayrollJob(s, orderId, {reason, excludeCaptainId}) {
+  const ref = s.db.doc(`orders/${orderId}`);
+  const o = (await ref.get()).data();
+  if (!o || o.operatingModel !== 'payroll' || !unstarted(o)) return {outcome: 'skipped'};
+  const sameDayOpen = s.now() < millis(o.workdayEndAt);
+  const other = sameDayOpen ? await pickCaptain(s, o.day, [excludeCaptainId ?? o.captainId].filter(Boolean)) : null;
+  if (other) {
+    await s.db.runTransaction(async tx => {
+      const fresh = (await tx.get(ref)).data();
+      const prev = fresh.captainId ? await tx.get(s.db.doc(`captains/${fresh.captainId}`)) : null;
+      if (!unstarted(fresh)) return;
+      applyAssignment(tx, ref, fresh, other, prev);
+      tx.update(ref, {reassignedFrom: fresh.captainId ?? null, reassignReason: reason});
+    });
+    await alert(s, {kind: 'reassigned', orderId, key: `${orderId}_${other.id}`, day: o.day, message: `${o.customerFirstName} (${o.plate}) moved to ${other.name ?? 'another Captain'}: ${reason}.`});
+    return {outcome: 'reassigned', captainId: other.id};
+  }
+  const moved = await moveToNextDay(s, orderId, reason);
+  return {outcome: 'nextDay', orderId: moved};
+}
+
+async function moveToNextDay(s, orderId, reason) {
+  const ref = s.db.doc(`orders/${orderId}`);
+  const cfg = await config(s);
+  let newId = null, o = null;
+  await s.db.runTransaction(async tx => {
+    o = (await tx.get(ref)).data();
+    if (!o || !unstarted(o)) return;
+    const day = nextDay(o.day), society = (cfg.societies ?? []).find(x => x.id === o.societyId);
+    newId = `${orderId.replace(/_c\d+$/, '')}_c${(o.carryCount ?? 0) + 1}`;
+    const prev = o.captainId ? await tx.get(s.db.doc(`captains/${o.captainId}`)) : null;
+    if (prev?.exists) tx.update(prev.ref, {activeJobCount: Math.max(0, (prev.data().activeJobCount ?? 1) - 1), updatedAt: stamp()});
+    tx.update(ref, {status: 'missed', missedReason: reason, missedAt: stamp(), carriedTo: newId, updatedAt: stamp()});
+    const start = istMillis(day, o.startHour), finish = istMillis(day, o.endHour);
+    // The copy keeps the same Captain unassigned so admin (or the planner) chooses again.
+    const {captainId, captain, arrivedAt, assignedAt, lateAlerted, reassignedFrom, reassignReason, carriedTo, ...rest} = o;
+    tx.create(s.db.doc(`orders/${newId}`), {...rest, day, status: 'planned', captainId: null, captain: null, carriedFrom: orderId, carryCount: (o.carryCount ?? 0) + 1,
+      slotStart: Timestamp.fromMillis(start), slotEnd: Timestamp.fromMillis(finish), lastSlotEnd: Timestamp.fromMillis(finish),
+      workdayEndAt: Timestamp.fromMillis(istMillis(day, 0) + workdayEnd(cfg, society, o) * 3600000), evidence: {}, createdAt: stamp(), updatedAt: stamp()});
+  });
+  if (newId) await alert(s, {kind: 'movedNextDay', orderId: newId, day: nextDay(o.day), message: `${o.customerFirstName} (${o.plate}) moved to ${nextDay(o.day)}: ${reason}. Tell the customer on WhatsApp.`});
+  return newId;
+}
+
+// Captain app: "Can't do this job".
+export async function payrollCantDo(s, auth, data) {
+  if (!auth?.uid) fail('unauthenticated', 'Sign in again.');
+  const orderId = docId(data.orderId, 'job'), reason = text(data.reason ?? 'Captain could not do it', 2, 200, 'the reason');
+  const o = (await s.db.doc(`orders/${orderId}`).get()).data();
+  if (o?.operatingModel !== 'payroll' || o.captainId !== auth.uid) fail('permission-denied', 'This job is not yours.');
+  if (!unstarted(o)) fail('failed-precondition', 'You have already started this job.');
+  await alert(s, {kind: 'cantDo', orderId, key: `${orderId}_${auth.uid}`, day: o.day, message: `${o.captain?.name ?? 'Captain'} can't do ${o.customerFirstName} (${o.plate}): ${reason}.`});
+  return reassignPayrollJob(s, orderId, {reason: `Captain said: ${reason}`, excludeCaptainId: auth.uid});
+}
+
+// Admin marks a Captain on leave for a day; their unstarted jobs that day are reassigned.
+export async function setPayrollLeave(s, auth, data) {
+  await requireCaptainReviewer(s, auth);
+  const captainId = docId(data.captainId, 'Captain');
+  if (!isDay(data.day)) fail('invalid-argument', 'Choose a date.');
+  const ref = s.db.doc(`payrollLeave/${captainId}_${data.day}`);
+  if (data.onLeave !== true) { await ref.delete(); return {reassigned: 0}; }
+  await ref.set({captainId, day: data.day, createdAt: stamp()});
+  const jobs = await s.db.collection('orders').where('captainId', '==', captainId).where('day', '==', data.day).limit(100).get();
+  let reassigned = 0;
+  for (const j of jobs.docs) if (j.data().operatingModel === 'payroll' && unstarted(j.data())) {
+    await reassignPayrollJob(s, j.id, {reason: 'Captain on leave', excludeCaptainId: captainId});
+    reassigned++;
+  }
+  return {reassigned};
+}
+
+// Runs every 5 minutes from maintainBookings.
+//  - window passed and not arrived: one "late" alert to admin (the Captain sees warnings in the app)
+//  - workday over and not finished: the job is missed and moves to the next day, with an alert
+export async function sweepPayrollJobs(s) {
+  const cfg = await config(s);
+  if (cfg.operatingModel !== 'payroll') return {late: 0, missed: 0};
+  const today = istDay(s.now());
+  // Tomorrow's jobs are created a day ahead so Captains can see them.
+  await generatePayrollDay(s, today);
+  await generatePayrollDay(s, nextDay(today));
+  const open = await s.db.collection('orders').where('operatingModel', '==', 'payroll').where('status', 'in', ['planned', 'onTheWay', 'washing']).limit(500).get();
+  let late = 0, missed = 0;
+  for (const d of open.docs) {
+    const o = d.data();
+    if (millis(o.workdayEndAt) <= s.now()) {
+      if (o.status === 'washing') continue; // started: let the Captain finish, never move a half-done wash
+      await moveToNextDay(s, d.id, 'not finished by the end of the workday');
+      missed++;
+    } else if (!o.lateAlerted && !o.arrivedAt && millis(o.slotEnd) <= s.now()) {
+      await d.ref.update({lateAlerted: true, updatedAt: stamp()});
+      await alert(s, {kind: 'late', orderId: d.id, day: o.day, message: `${o.customerFirstName} (${o.plate}) is past its ${o.startHour}:00 to ${o.endHour}:00 window and not started${o.captain ? ` (${o.captain.name})` : ', no Captain assigned'}. It still counts if done today.`});
+      late++;
+    }
+  }
+  return {late, missed};
+}
+
+// Captain app: records that the before or after photo was handed to WhatsApp, so admin can
+// see which customers got their photos. (Sending itself is a tap in WhatsApp for now; a
+// company WhatsApp Business sender can later send these automatically from the server.)
+export async function recordPayrollWhatsApp(s, auth, data) {
+  if (!auth?.uid) fail('unauthenticated', 'Sign in again.');
+  const orderId = docId(data.orderId, 'job'), stage = data.stage;
+  if (!['before', 'after'].includes(stage)) fail('invalid-argument', 'Choose before or after.');
+  const ref = s.db.doc(`orders/${orderId}`);
+  await s.db.runTransaction(async tx => {
+    const o = (await tx.get(ref)).data();
+    if (o?.operatingModel !== 'payroll' || o.captainId !== auth.uid) fail('permission-denied', 'This job is not yours.');
+    tx.update(ref, {[`whatsappPhotos.${stage}`]: Timestamp.fromMillis(s.now()), updatedAt: stamp()});
+  });
+  return {ok: true};
+}
+
+// ---------- admin alerts ----------
+// Every alert is shown on the portal. If alert emails or WhatsApp numbers are saved, a copy
+// is queued: emails go to the `mail` collection (Firebase "Trigger Email" extension format),
+// WhatsApp messages to `whatsappOutbox` until a WhatsApp Business sender is connected.
+export async function alert(s, {kind, orderId, day, message, key = orderId}) {
+  const set = await settings(s);
+  // The id makes each alert happen once: per job for late/moved, per Captain for cant-do/reassigned.
+  const id = `${kind}_${key}`;
+  const ref = s.db.doc(`payrollAlerts/${id}`);
+  try { await ref.create({kind, orderId, day, message, read: false, createdAt: Timestamp.fromMillis(s.now())}); }
+  catch (e) { if (e.code === 6 || /already exists/i.test(e.message)) return; throw e; }
+  const subject = {late: 'Job running late', movedNextDay: 'Job moved to next day', reassigned: 'Job reassigned', cantDo: 'Captain can\'t do a job'}[kind] ?? 'WashKrew alert';
+  for (const to of set.alertEmails ?? []) await s.db.collection('mail').add({to, message: {subject: `WashKrew: ${subject}`, text: message}, alertId: id, createdAt: stamp()});
+  for (const to of set.alertWhatsApp ?? []) await s.db.collection('whatsappOutbox').add({to, text: `WashKrew: ${message}`, alertId: id, status: 'pending', createdAt: stamp()});
+}
+
+export async function listPayrollAlerts(s, auth, data) {
+  await requireCaptainReviewer(s, auth);
+  let q = s.db.collection('payrollAlerts').orderBy('createdAt', 'desc');
+  if (data?.unreadOnly === true) q = s.db.collection('payrollAlerts').where('read', '==', false).orderBy('createdAt', 'desc');
+  const snap = await q.limit(100).get();
+  return {alerts: snap.docs.map(d => ({id: d.id, ...plain(d.data())}))};
+}
+
+export async function markPayrollAlertRead(s, auth, data) {
+  await requireCaptainReviewer(s, auth);
+  await s.db.doc(`payrollAlerts/${docId(data.alertId, 'alert')}`).update({read: true});
+  return {ok: true};
+}
