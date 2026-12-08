@@ -530,6 +530,18 @@ class CaptainStore extends ChangeNotifier {
       [steps[KycStep.aadhaar], steps[KycStep.photo], steps[KycStep.bank]].where((s) => s == KycState.done).length +
       (captainAreaEnabled&&hasServiceArea?1:0)+
       (trainingEnabled && steps[KycStep.training] == KycState.done && steps[KycStep.quiz] == KycState.done ? 1 : 0);
+  /// 8 Dec 2026 (Aman): the language picked on the first screen (or in Me) is kept on this
+  /// phone, so the app opens in Telugu, Hindi or English every time after that.
+  void rememberLang() {
+    LocalFlags.set('lang_hi', lang == Lang.hi);
+    LocalFlags.set('lang_te', lang == Lang.te);
+  }
+  Future<void> restoreLang() async {
+    final hi = await LocalFlags.get('lang_hi'), te = await LocalFlags.get('lang_te');
+    if (_disposed) return;
+    final saved = te ? Lang.te : hi ? Lang.hi : null;
+    if (saved != null && saved != lang) set(() => lang = saved);
+  }
   String get langName => switch (lang) { Lang.hi => 'हिन्दी', Lang.te => 'తెలుగు', Lang.en => 'English' };
 
   /// Inline translation: English, Hindi, Telugu.

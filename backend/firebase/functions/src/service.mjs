@@ -925,8 +925,8 @@ export class WashKrewService {
       if(early&&!o.startedEarly)tx.set(this.db.doc(`notifications/${hash(`${orderId}:early`)}`),{recipientId:o.customerId,role:'customer',kind:'captainEarly',orderId,title:'Your Captain is early',body:'Your Captain reached before your booked time and is starting the wash now.',read:false,createdAt:stamp()});
       if(action==='arrived'&&o.status==='onTheWay')update.arrivedAt=tapped??stamp();
       else if(action==='start'&&o.status==='onTheWay'&&o.arrivedAt){
-        if(photoModeEnabled(identitySettings,o.paymentMode)&&o.identityStatus!=='verified')fail('failed-precondition','Complete the Captain identity check before starting. Help can request a human review.');
-        if((o.customerMedia?.note_audio||o.customerMedia?.note_video)&&!o.noteHeard)fail('failed-precondition','Listen to the owner note before starting.');
+        // 8 Dec 2026 (Aman): launch with the least effort for Captains. No selfie check and no
+        // must-listen owner note before starting; the selfie, if taken, stays a record only.
         update={...update,status:'washing',startedAt:tapped??stamp()};
       }
       else if(action==='finish'&&o.status==='washing'){
@@ -959,15 +959,18 @@ export class WashKrewService {
     if(!metadata||!/^image\/(jpeg|png|webp)$/.test(metadata.contentType)||Number(metadata.size)<=0||Number(metadata.size)>8*1024*1024)fail('invalid-argument','Upload an image smaller than 8 MB.');
     const checks=(await this.db.doc('privateConfig/photoChecks').get()).data();
     if(checks?.enabled&&!photoModeEnabled(checks,order.paymentMode))fail('failed-precondition','Photo checks need operations setup for this booking mode.');
+    let photoIssue=null;
     if(photoModeEnabled(checks,order.paymentMode)){
-      const result=await this.photoChecks.quality(await this.evidence.read(path,metadata.generation));
-      if(!result||!Object.hasOwn(result,'issue'))fail('unavailable','Photo checking did not return a result. Try again.');
-      if(result.issue)fail('failed-precondition',result.issue==='tooDark'?'This photo is too dark. Add light and take it again.':'This photo is too small, unreadable or obscured. Take it again.');
+      // 8 Dec 2026 (Aman): lenient photos. A quality problem is saved as a note for the team
+      // (photoIssue) instead of stopping the Captain; a checker outage never blocks the job.
+      let result=null;
+      try{result=await this.photoChecks.quality(await this.evidence.read(path,metadata.generation));}catch{result=null;}
+      photoIssue=result?.issue??(result?null:'notChecked');
     }
     await this.db.runTransaction(async tx=>{
       const o=(await tx.get(ref)).data();
       if(o?.captainId!==uid||(stage==='before'?o.status!=='onTheWay':o.status!=='washing'))fail('permission-denied','Photos cannot be changed at this wash stage.');
-      tx.update(ref,{[`evidence.${stage}_${side}`]:{path,...(metadata.generation?{generation:metadata.generation}:{}),uploadedAt:stamp()},updatedAt:stamp()});
+      tx.update(ref,{[`evidence.${stage}_${side}`]:{path,...(metadata.generation?{generation:metadata.generation}:{}),...(photoIssue?{photoIssue}:{}),uploadedAt:stamp()},updatedAt:stamp()});
     });
     return {path};
   }

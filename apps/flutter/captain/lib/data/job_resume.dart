@@ -17,7 +17,8 @@ CaptainJobPhase? captainJobPhase(Map<String,dynamic>? order){
       if(order['arrivedAt']==null)return CaptainJobPhase.arrival;
       final media=order['customerMedia'] as Map? ?? {};
       if((media['note_audio']!=null||media['note_video']!=null)&&order['noteHeard']!=true)return CaptainJobPhase.ownerNote;
-      return order['identityStatus']=='verified'?CaptainJobPhase.beforePhotos:CaptainJobPhase.identity;
+      // 8 Dec 2026 (Aman): no selfie check before the wash; go straight to the before photos.
+      return CaptainJobPhase.beforePhotos;
     default: return null;
   }
 }

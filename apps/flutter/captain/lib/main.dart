@@ -1,3 +1,4 @@
+import 'dart:async';
 // WashKrew Captain app. One Flutter codebase: web first, then iOS, then Android.
 // Ported from apps/ios/Captain. See docs/FLUTTER.md.
 
@@ -46,6 +47,7 @@ class _CaptainAppState extends State<CaptainApp> with WidgetsBindingObserver {
         if (mounted) store.showLiveOffer(router);
       });
     };
+    unawaited(store.restoreLang());
     store.refreshSystemPermission();
     // v2 (13 Nov, Aman): no permission burst at launch. Notifications are asked on the
     // "only what matters" screen; camera, microphone and location when first used.

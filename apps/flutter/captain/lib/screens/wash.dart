@@ -78,11 +78,13 @@ class _OwnerNoteScreenState extends State<OwnerNoteScreen> {
         scrolls: false,
         header: WHeader(title: store.t('Owner’s note', 'मालिक का संदेश', 'యజమాని నోట్')),
         footer: WFooter(
-          child: WButton(store.t('Continue', 'आगे बढ़ें', 'కొనసాగించండి'), size: ButtonSize.captain, enabled: player.finishedOnce, onTap: () async {
+          // 8 Dec 2026 (Aman): lenient. Continue works without listening to the end, and the
+          // selfie check is gone, so the before photos come next.
+          child: WButton(store.t('Continue', 'आगे बढ़ें', 'కొనసాగించండి'), size: ButtonSize.captain, onTap: () async {
             if(store.isLive){try{await store.liveProgress('noteHeard');}catch(_){return;}if(!context.mounted)return;}
             player.stop();
             store.set(() => store.ownerNoteHeard = true);
-            router.go(N.faceCheck);
+            router.go(N.beforePhotos);
           }),
         ),
         children: [
@@ -346,12 +348,14 @@ class _JobCameraScreenState extends State<JobCameraScreen> with WidgetsBindingOb
       if (bytes == null) return;
       if(!mounted)return;
       setState(()=>_captured=bytes);
+      // 8 Dec 2026 (Aman): lenient photos. A dark or unclear photo is kept with a gentle
+      // tip instead of being refused, so the Captain can keep going.
       final issue=await checkPhotoQuality(bytes);
-      if(issue!=null){
-        if(!context.mounted)return;
-        if(issue==PhotoIssue.tooDark){store.shots['rejected']=bytes;_visible=false;router.swapTop(R(N.photoDark,flag:after,index:side));}
-        else{store.set(()=>store.toast=photoIssueMessage(issue));}
-        return;
+      if(issue==PhotoIssue.unreadable){if(context.mounted)store.set(()=>store.toast=photoIssueMessage(PhotoIssue.unreadable));return;}
+      if(issue!=null&&context.mounted){
+        store.set(()=>store.toast=issue==PhotoIssue.tooDark
+          ?store.t('Photo saved. Tip: use the flash next time.','फ़ोटो सेव हुई। अगली बार फ़्लैश चालू करें।','ఫోటో సేవ్ అయింది. తర్వాత ఫ్లాష్ వాడండి.')
+          :store.t('Photo saved. Tip: keep the whole side in the frame.','फ़ोटो सेव हुई। पूरी साइड फ़्रेम में रखें।','ఫోటో సేవ్ అయింది. పూర్తి వైపు ఫ్రేమ్‌లో ఉంచండి.'));
       }
       store.queueEvidence(after:after,side:side,bytes:bytes);
     }

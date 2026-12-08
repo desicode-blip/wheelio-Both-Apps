@@ -26,6 +26,7 @@ class LangTile extends StatelessWidget {
     return Pressable(
       onTap: () {
         store.set(() => store.lang = lang);
+        store.rememberLang();
         onPick?.call();
       },
       child: Container(

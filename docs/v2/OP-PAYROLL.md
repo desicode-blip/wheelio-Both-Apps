@@ -114,3 +114,19 @@ Automated: `payroll.test.mjs` (8, emulator), `admin-payroll-dom.test.mjs` (4),
 Skipped visits credited on next month's bill, customer pause dates, Captain check-in/out,
 Captain scorecard, per-society operating model, customer app linking by phone number,
 WhatsApp Business API sending, UPI AutoPay mandates.
+
+## 8 Dec 2026 — Lenient Captain steps (all Captains)
+
+- **Why (Aman):** launch fast with the least effort for Captains; the Captain just completes the job.
+- **No selfie check.** The wash goes Arrived → (owner note) → before photos. The server no longer
+  needs `identityStatus: verified` to start. A selfie, if one is taken, is still kept as a record.
+- **Owner note:** Continue works without listening to the end, and the server no longer needs
+  `noteHeard` before starting.
+- **Photos:** a dark or unclear photo is kept with a gentle tip instead of being refused. The server
+  saves `evidence.<side>.photoIssue` (`tooDark`, `tooSmall`, `obscured`, or `notChecked` when the
+  checker is down) for the team instead of rejecting it. Only an unreadable file is refused.
+- **Language:** the Telugu / Hindi / English choice on the first screen (and in Me) is now kept on
+  the phone, so the app opens in that language every time.
+- **Files:** `service.mjs` (progress, evidenceUploaded), `service.test.mjs` (3 tests updated to the
+  new rules), Captain `job_resume.dart`, `wash.dart`, `welcome.dart`, `store.dart`, `main.dart`.
+- **Tests (8 Dec):** backend 285/285, Captain 96/96, `flutter analyze` clean.
