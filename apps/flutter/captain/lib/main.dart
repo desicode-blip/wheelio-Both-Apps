@@ -1,3 +1,4 @@
+import 'dart:async';
 // WashKrew Captain app. One Flutter codebase: web first, then iOS, then Android.
 // Ported from apps/ios/Captain. See docs/FLUTTER.md.
 
@@ -9,6 +10,7 @@ import 'data/store.dart';
 import 'features/monthly_jobs.dart';
 import 'features/recurring_assignments.dart';
 import 'features/preview_features.dart';
+import 'features/payroll_mode.dart';
 import 'screens/account.dart';
 import 'screens/gallery.dart';
 import 'screens/help.dart';
@@ -45,6 +47,7 @@ class _CaptainAppState extends State<CaptainApp> with WidgetsBindingObserver {
         if (mounted) store.showLiveOffer(router);
       });
     };
+    unawaited(store.restoreLang());
     store.refreshSystemPermission();
     // v2 (13 Nov, Aman): no permission burst at launch. Notifications are asked on the
     // "only what matters" screen; camera, microphone and location when first used.
@@ -160,6 +163,8 @@ class _RootState extends State<_Root>{
           // 6 Dec (Aman): a small, calm notice while there is no network. Work goes on;
           // saved photos and steps send by themselves.
           if (store.isLive && store.offline) const _OfflinePill(),
+          // OP-PAYROLL: send the customer the first before/after photo on WhatsApp.
+          if (store.isLive && store.payrollCaptain) const WhatsAppPhotoCard(),
         ],
       ),
     );

@@ -1,7 +1,7 @@
 enum CaptainJobPhase { arrival, ownerNote, identity, beforePhotos, washing, afterPhotos, submitted, cancelled }
 
 /// Resume from confirmed server progress, not from having visited a screen.
-CaptainJobPhase? captainJobPhase(Map<String,dynamic>? order){
+CaptainJobPhase? captainJobPhase(Map<String,dynamic>? order,{bool lenient=true}){
   if(order==null)return null;
   switch(order['status']){
     case 'cancelled': return CaptainJobPhase.cancelled;
@@ -17,6 +17,9 @@ CaptainJobPhase? captainJobPhase(Map<String,dynamic>? order){
       if(order['arrivedAt']==null)return CaptainJobPhase.arrival;
       final media=order['customerMedia'] as Map? ?? {};
       if((media['note_audio']!=null||media['note_video']!=null)&&order['noteHeard']!=true)return CaptainJobPhase.ownerNote;
+      // 8 Dec 2026 (Aman): no selfie check before the wash once the server allows it
+      // (config/operations.lenientCaptainSteps); until then the selfie stays.
+      if(lenient)return CaptainJobPhase.beforePhotos;
       return order['identityStatus']=='verified'?CaptainJobPhase.beforePhotos:CaptainJobPhase.identity;
     default: return null;
   }

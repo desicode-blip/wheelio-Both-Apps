@@ -1,5 +1,13 @@
 # Current backend hookup rules - 3 November 2026
 
+9 December 2026 (Captain 1.0.8 (13)): the lenient Captain steps (no selfie
+before the wash, dark/unclear photos kept with a tip) are in the app but stay OFF
+until the server allows them. After the PR 2 backend (lenient `progress start` and
+`evidenceUploaded`) is deployed, set `config/operations.lenientCaptainSteps = true`.
+Until then the app keeps the selfie and photo checks so it works with today's
+backend. The remembered language and payroll screens (only for Captains with
+`employment: 'payroll'`) need no switch.
+
 10 November: checkout identities/replacement, actual net gateway Captain earnings,
 conditional old-checkout cleanup and private wash-report review use the same
 Firebase/Razorpay services. No fake payment, selfie, approval or wallet credit

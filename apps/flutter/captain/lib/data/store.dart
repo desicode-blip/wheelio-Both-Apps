@@ -530,6 +530,18 @@ class CaptainStore extends ChangeNotifier {
       [steps[KycStep.aadhaar], steps[KycStep.photo], steps[KycStep.bank]].where((s) => s == KycState.done).length +
       (captainAreaEnabled&&hasServiceArea?1:0)+
       (trainingEnabled && steps[KycStep.training] == KycState.done && steps[KycStep.quiz] == KycState.done ? 1 : 0);
+  /// 8 Dec 2026 (Aman): the language picked on the first screen (or in Me) is kept on this
+  /// phone, so the app opens in Telugu, Hindi or English every time after that.
+  void rememberLang() {
+    LocalFlags.set('lang_hi', lang == Lang.hi);
+    LocalFlags.set('lang_te', lang == Lang.te);
+  }
+  Future<void> restoreLang() async {
+    final hi = await LocalFlags.get('lang_hi'), te = await LocalFlags.get('lang_te');
+    if (_disposed) return;
+    final saved = te ? Lang.te : hi ? Lang.hi : null;
+    if (saved != null && saved != lang) set(() => lang = saved);
+  }
   String get langName => switch (lang) { Lang.hi => 'हिन्दी', Lang.te => 'తెలుగు', Lang.en => 'English' };
 
   /// Inline translation: English, Hindi, Telugu.
@@ -774,7 +786,7 @@ class CaptainStore extends ChangeNotifier {
   }
 
   /// Keep every entry point on the last confirmed phase of this assigned job.
-  N? workDestination(String id)=>switch(captainJobPhase(liveOrders[id])){
+  N? workDestination(String id)=>switch(captainJobPhase(liveOrders[id],lenient:lenientSteps)){
     CaptainJobPhase.arrival=>N.goToVehicle,
     CaptainJobPhase.ownerNote=>N.ownerNote,
     CaptainJobPhase.identity=>N.faceCheck,
@@ -1184,6 +1196,12 @@ class CaptainStore extends ChangeNotifier {
   bool liveOrdersLoaded = false;
   Map<String, dynamic> liveCaptain = {}, liveConfig = {};
   final Map<String, Map<String, dynamic>> liveOrders = {};
+  /// OP-PAYROLL: WhatsApp photo prompts the Captain already opened (features/payroll_mode.dart).
+  final Set<String> whatsAppDismissed = {};
+  /// 8 Dec 2026 (Aman): no selfie check and photos kept with tips. Turns on when the
+  /// server sets config/operations.lenientCaptainSteps (after Ajay's backend is live),
+  /// so this app keeps working with the backend that is live today.
+  bool get lenientSteps => !isLive || liveConfig['lenientCaptainSteps'] == true;
   List<Job> liveOffers = [];
   final _offerFeed = CaptainOfferFeed();
   Timer? _nextOfferExpiry;
@@ -1500,6 +1518,8 @@ class CaptainStore extends ChangeNotifier {
       offerExpiry.clear();
       offerOutcomes.clear();
       liveOffers=[for(final data in _offerFeed.pending(DateTime.now()))_offerJob(data)];
+      // OP-PAYROLL (7 Dec): a payroll Captain gets planned jobs only, never open job offers.
+      if(liveCaptain['employment']=='payroll')liveOffers=[];
       for (final data in _offerFeed.records) {
         final at = _date(data['expiresAt']);
         if (at != null) offerExpiry[data['orderId'] as String] = at;
