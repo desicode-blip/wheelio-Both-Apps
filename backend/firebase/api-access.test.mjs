@@ -26,7 +26,7 @@ test('post-deploy gateway setup reaches vehicle identification and keeps event h
  };
  await vm.runInNewContext(source,context);
  assert.ok(configured.includes('identifyVehicle'),'New callable must be reachable after the normal gateway step');
- for(const name of ['createBooking','setCaptainOnline','claimJob'])assert.ok(configured.includes(name));
+ for(const name of ['createBooking','setCaptainOnline','claimJob','setOperatingModel','getPayrollDay','payrollPhotoLink','markPayrollAlertRead'])assert.ok(configured.includes(name));
  for(const name of ['captainCoverageChanged','dispatchPaidBooking','notifyJobOffer','sendInboxPush','maintainBookings','maintainDataRetention','refundCancelledBooking'])assert.ok(!configured.includes(name),name+' must retain IAM authentication');
  assert.equal(configured.length,new Set(configured).size);
 });

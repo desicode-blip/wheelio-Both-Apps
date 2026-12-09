@@ -118,6 +118,12 @@ async function main() {
     const current=await api('/config/operations');
     await api('/config/operations?updateMask.fieldPaths=training.enabled&updateMask.fieldPaths=training.required&currentDocument.updateTime='+encodeURIComponent(current.updateTime),'PATCH',{fields:{training:{mapValue:{fields:fields({enabled:false,required:false})}}}});
     console.log('Training and quiz are hidden and not required. Human admin approval still gates work. No Captain was approved and no training completion was awarded. Other configuration was preserved.');
+  } else if(command==='configure-lenient-captain-steps') {
+    // 9 Dec 2026 (Aman): no selfie before the wash and dark/unclear photos kept with a tip.
+    // Run only after the Functions with the lenient start/evidence rules are deployed.
+    const current=await api('/config/operations');
+    await api('/config/operations?updateMask.fieldPaths=lenientCaptainSteps&currentDocument.updateTime='+encodeURIComponent(current.updateTime),'PATCH',{fields:fields({lenientCaptainSteps:true})});
+    console.log('Lenient Captain steps are on: Captain app 1.0.8+ skips the selfie and keeps dark photos. Other configuration was preserved.');
   } else if(command==='configure-captain-reviewers') {
     if(!uid)throw Error('Usage: configure-captain-reviewers PRIVATE_REVIEWERS_JSON');
     const input=JSON.parse(readFileSync(uid,'utf8')),emails=input.emails?.map(v=>typeof v==='string'?v.trim().toLowerCase():'');
@@ -239,6 +245,8 @@ async function main() {
     // Only the app callables and signed webhook are public HTTP gateways.
     // Scheduler and Firestore-trigger services retain their IAM checks.
     const names=['listWashReports','reviewWashReport','washReportPhoto','listIdentityReviews','reviewCaptainIdentity','identityReviewPhoto','getWallet','accountDeletionRequest','listDeletionRequests','reviewDeletionRequest','setBookingPhotoAi','saveCaptainServiceArea','registerAccount','getAvailability','getCancellationQuote','checkServiceAddress','setCaptainPreferences','saveCaptainPayout','setCaptainPosition','matchServiceLocation','abandonCheckout','createBooking','createCheckout','verifyPayment','checkPayment','setCaptainOnline','submitCaptainApplication','startCaptainTraining','recordTrainingProgress','submitTrainingQuiz','beginCaptainIdentity','verifyCaptainIdentity','checkWashPhotos','claimJob','rejectJob','updateWashProgress','recordWashEvidence','recordCustomerPhoto','recordCustomerMedia','createSupportRequest','registerPushToken','setPushPreference','removePushToken','readNotification','saveNotificationPreferences','updateVehicleHelp','saveProfilePhoto','saveCustomerPlace','syncVerifiedPhone','deleteOwnAccount','createBookingDocument','downloadBookingDocument','recordCaptainDisputeResponse','updateCaptainLocation','approveWash','rateWash','cancelBooking','reportWashProblem','razorpayWebhook','razorpayLiveWebhook','washkrewRazorpayLiveWebhook','listCaptainApplications','getCaptainApplication','reviewCaptainApplication','captainApplicationPhoto'];
+    // OP-PAYROLL (9 Dec 2026): payroll admin and Captain callables.
+    names.push('setOperatingModel','getPayrollOverview','savePayrollSettings','setCaptainEmployment','savePayrollCustomer','listPayrollCustomers','listPayrollBills','recordPayrollPayment','markPayrollReminder','getPayrollDay','assignPayrollJob','setPayrollLeave','payrollCantDo','payrollPhotoLink','listPayrollAlerts','markPayrollAlertRead');
     names.push('searchPlaceSuggestions','selectPlaceSuggestion','createWalletTopup','verifyWalletTopup','checkWalletTopup','prepareMyCoupons','previewRefundCoupon','listRefundRequests','reviewRefundRequest','getVehiclePricing','updateVehiclePricing','identifyVehicle');
     const request=async(url,options={})=>{
       const response=await fetch(url,{...options,headers:{Authorization:`Bearer ${token.access_token}`,'Content-Type':'application/json'},signal:AbortSignal.timeout(20000)});
@@ -289,6 +297,6 @@ async function main() {
     const changes={approved:true,kycStatus:'approved',societyIds,online:false};
     await api(`/captains/${uid}?${Object.keys(changes).map(k=>`updateMask.fieldPaths=${k}`).join('&')}`,'PATCH',{fields:fields(changes)});
     console.log('Captain approved for the selected societies. They must go online to receive offers.');
-  } else throw Error('Commands: configure-refund-coupons DEPLOYMENT_START_ISO | configure-cancellation-refund-wallet | configure-payment-methods | configure-admin-approval | configure-live-no-credit CHECKOUT_CONFIG_ID | configure-captain-reviewers PRIVATE_REVIEWERS_JSON | prepare-payment-modes | check-live-webhook | configure-test | configure-storage | configure-storage-rules | configure-api-access | check-payments | check-webhook | approve-address REQUEST_ID SOCIETY_ID | approve-captain UID SOCIETY_ID [...]. Use /admin/ for human Captain application reviews.');
+  } else throw Error('Commands: configure-refund-coupons DEPLOYMENT_START_ISO | configure-cancellation-refund-wallet | configure-payment-methods | configure-admin-approval | configure-lenient-captain-steps | configure-live-no-credit CHECKOUT_CONFIG_ID | configure-captain-reviewers PRIVATE_REVIEWERS_JSON | prepare-payment-modes | check-live-webhook | configure-test | configure-storage | configure-storage-rules | configure-api-access | check-payments | check-webhook | approve-address REQUEST_ID SOCIETY_ID | approve-captain UID SOCIETY_ID [...]. Use /admin/ for human Captain application reviews.');
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
