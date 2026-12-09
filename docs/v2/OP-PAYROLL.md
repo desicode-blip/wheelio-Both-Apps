@@ -83,6 +83,9 @@ Customers without the app never approve; the existing end-of-day auto-approval c
    API) sender. Then a small function sends `whatsappOutbox` and the before/after photos
    without the Captain tapping Send (Aman: "Captain's phone now, company later").
 6. Set `privateConfig/payroll` through the portal's Settings, not by hand.
+7. **Turn on the lenient Captain steps** once this backend is live: set
+   `config/operations.lenientCaptainSteps = true`. Captain app 1.0.8 (13), already on staging,
+   keeps the selfie and strict photo checks until this flag is set.
 
 ### How to test
 
