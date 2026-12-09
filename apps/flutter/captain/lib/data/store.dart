@@ -786,7 +786,7 @@ class CaptainStore extends ChangeNotifier {
   }
 
   /// Keep every entry point on the last confirmed phase of this assigned job.
-  N? workDestination(String id)=>switch(captainJobPhase(liveOrders[id])){
+  N? workDestination(String id)=>switch(captainJobPhase(liveOrders[id],lenient:lenientSteps)){
     CaptainJobPhase.arrival=>N.goToVehicle,
     CaptainJobPhase.ownerNote=>N.ownerNote,
     CaptainJobPhase.identity=>N.faceCheck,
@@ -1198,6 +1198,10 @@ class CaptainStore extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> liveOrders = {};
   /// OP-PAYROLL: WhatsApp photo prompts the Captain already opened (features/payroll_mode.dart).
   final Set<String> whatsAppDismissed = {};
+  /// 8 Dec 2026 (Aman): no selfie check and photos kept with tips. Turns on when the
+  /// server sets config/operations.lenientCaptainSteps (after Ajay's backend is live),
+  /// so this app keeps working with the backend that is live today.
+  bool get lenientSteps => !isLive || liveConfig['lenientCaptainSteps'] == true;
   List<Job> liveOffers = [];
   final _offerFeed = CaptainOfferFeed();
   Timer? _nextOfferExpiry;

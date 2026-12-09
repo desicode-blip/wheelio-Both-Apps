@@ -84,7 +84,7 @@ class _OwnerNoteScreenState extends State<OwnerNoteScreen> {
             if(store.isLive){try{await store.liveProgress('noteHeard');}catch(_){return;}if(!context.mounted)return;}
             player.stop();
             store.set(() => store.ownerNoteHeard = true);
-            router.go(N.beforePhotos);
+            router.go(store.lenientSteps ? N.beforePhotos : N.faceCheck);
           }),
         ),
         children: [
@@ -351,6 +351,12 @@ class _JobCameraScreenState extends State<JobCameraScreen> with WidgetsBindingOb
       // 8 Dec 2026 (Aman): lenient photos. A dark or unclear photo is kept with a gentle
       // tip instead of being refused, so the Captain can keep going.
       final issue=await checkPhotoQuality(bytes);
+      if(issue!=null&&!store.lenientSteps){
+        if(!context.mounted)return;
+        if(issue==PhotoIssue.tooDark){store.shots['rejected']=bytes;_visible=false;router.swapTop(R(N.photoDark,flag:after,index:side));}
+        else{store.set(()=>store.toast=photoIssueMessage(issue));}
+        return;
+      }
       if(issue==PhotoIssue.unreadable){if(context.mounted)store.set(()=>store.toast=photoIssueMessage(PhotoIssue.unreadable));return;}
       if(issue!=null&&context.mounted){
         store.set(()=>store.toast=issue==PhotoIssue.tooDark

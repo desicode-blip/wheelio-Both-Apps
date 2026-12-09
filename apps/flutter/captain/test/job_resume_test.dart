@@ -46,6 +46,7 @@ void main(){
     expect(captainJobPhase({'status':'pendingPayment'}),isNull);
     expect(captainJobPhase({'status':'onTheWay'}),CaptainJobPhase.arrival);
     expect(captainJobPhase({'status':'onTheWay','arrivedAt':1}),CaptainJobPhase.beforePhotos);
+    expect(captainJobPhase({'status':'onTheWay','arrivedAt':1},lenient:false),CaptainJobPhase.identity);
     expect(captainJobPhase({'status':'onTheWay','arrivedAt':1,'identityStatus':'verified'}),CaptainJobPhase.beforePhotos);
     expect(captainJobPhase({'status':'onTheWay','arrivedAt':1,'customerMedia':{'note_audio':{}},'identityStatus':'verified'}),CaptainJobPhase.ownerNote);
     expect(captainJobPhase(order(after:0)),CaptainJobPhase.washing);
