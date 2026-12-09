@@ -474,7 +474,7 @@ test('6 Dec: the per-job selfie is assignment-bound, kept as a record and never 
   await db.doc('privateConfig/photoChecks').set({enabled:true,paymentMode:'test'});
   const removed=[];service.evidence.deletePrefix=async p=>removed.push(p);service.photoChecks={compare:async()=>{throw Error('No face comparison any more.');}};
   await assert.rejects(service.beginIdentity(customer,{orderId:ref.id}),{code:'permission-denied'});
-  await assert.rejects(service.progress(auth('captain1'),{orderId:ref.id,action:'start'}),{code:'failed-precondition'});
+  // 8 Dec (Aman): the selfie is optional. When the Captain takes one it is still recorded.
   const attempt=await service.beginIdentity(auth('captain1'),{orderId:ref.id});
   await assert.rejects(service.verifyIdentity(auth('captain2'),{orderId:ref.id,session:attempt.session}),{code:'permission-denied'});
   const result=await service.verifyIdentity(auth('captain1'),{orderId:ref.id,session:attempt.session});
@@ -649,8 +649,7 @@ test('live checkout through Customer approval enforces private identity and phot
   await service.setBookingPhotoAi(customer,{orderId:b.bookingId,enabled:true,expectedRevision:0,policyVersion:aiChoice.aiPhotoConsentVersion});
   await service.claim(captain,d);clock=Date.parse('2026-11-01T08:00:00+05:30');await service.progress(captain,{...d,action:'arrived'});
   for(let side=0;side<4;side++)await service.evidenceUploaded(captain,{...d,stage:'before',side});
-  await assert.rejects(service.progress(captain,{...d,action:'start'}),{code:'failed-precondition'});
-  const attempt=await service.beginIdentity(captain,d);assert.equal((await service.verifyIdentity(captain,{...d,session:attempt.session})).verified,true);
+  // 8 Dec (Aman): no selfie needed before starting the wash.
   await service.progress(captain,{...d,action:'start'});
   for(let side=0;side<4;side++)await service.evidenceUploaded(captain,{...d,stage:'after',side});
   await assert.rejects(service.progress(captain,{...d,action:'finish'}),{code:'failed-precondition'});
@@ -686,14 +685,19 @@ test('an uploaded identity capture cannot be verified after its five-minute capt
   assert.equal((await db.doc(`identityChecks/${ref.id}`).get()).data().status,'uploading');
 });
 
-test('evidence registration checks decoded quality and cannot use an overwritten image generation',async()=>{
+test('evidence registration notes decoded quality without blocking and cannot use an overwritten image generation',async()=>{
   const ref=db.doc('orders/quality-proof');await ref.set({captainId:'captain1',status:'onTheWay',arrivedAt:Timestamp.fromMillis(clock),slotStart:Timestamp.fromMillis(clock-1000),paymentMode:'test',identityStatus:'verified'});
   await db.doc('privateConfig/photoChecks').set({enabled:true,paymentMode:'test'});let checks=0;
   service.evidence.metadata=async()=>({contentType:'image/jpeg',size:100,generation:'1'});service.evidence.read=async()=>Buffer.from('local fixture');
   service.photoChecks={quality:async()=>{checks++;return {issue:'tooDark'};}};
   await assert.rejects(service.evidenceUploaded(customer,{orderId:ref.id,stage:'before',side:0}),{code:'permission-denied'});assert.equal(checks,0);
-  await assert.rejects(service.evidenceUploaded(auth('captain1'),{orderId:ref.id,stage:'before',side:0}),{code:'failed-precondition'});
-  assert.equal((await ref.get()).data().evidence,undefined);
+  // 8 Dec (Aman): a dark photo is kept with a note for the team instead of being refused.
+  await service.evidenceUploaded(auth('captain1'),{orderId:ref.id,stage:'before',side:0});
+  assert.equal((await ref.get()).data().evidence.before_0.photoIssue,'tooDark');
+  // A checker outage never blocks the Captain either.
+  service.photoChecks.quality=async()=>{throw Error('checker down');};
+  await service.evidenceUploaded(auth('captain1'),{orderId:ref.id,stage:'before',side:1});
+  assert.equal((await ref.get()).data().evidence.before_1.photoIssue,'notChecked');
   service.photoChecks.quality=async()=>({issue:null});
   for(let side=0;side<4;side++)await service.evidenceUploaded(auth('captain1'),{orderId:ref.id,stage:'before',side});
   service.evidence.metadata=async()=>({contentType:'image/jpeg',size:100,generation:'2'});

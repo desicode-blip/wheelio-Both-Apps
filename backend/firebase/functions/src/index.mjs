@@ -31,6 +31,7 @@ import {AiPhotoConsentError} from './ai-photo-consent.mjs';
 import {CouponError} from './coupon-ledger.mjs';
 import {VertexVehicleAi,VehicleCareError} from './vehicle-care.mjs';
 import {MonthlyPlanError} from './monthly-plan.mjs';
+import {PayrollError} from './payroll.mjs';
 import {GoogleAuth} from 'google-auth-library';
 
 initializeApp();
@@ -54,6 +55,9 @@ function service(withPayment = false, withMaps = false) {
       metadata: path => readObjectMetadata(getStorage().bucket().file(path)),
       async read(path,generation){const [bytes]=await getStorage().bucket().file(path,{generation}).download();return bytes;},
       async deletePrefix(prefix) { await getStorage().bucket().deleteFiles({prefix}); },
+      // OP-PAYROLL: a read-only link to one wash photo for the customer's WhatsApp message.
+      // Needs the Functions service account to have Service Account Token Creator on itself.
+      async signedUrl(path,expires){const [url]=await getStorage().bucket().file(path).getSignedUrl({action:'read',expires});return url;},
     },
     accounts:{deleteUser:uid=>getAuth().deleteUser(uid),findByPhone:phone=>getAuth().getUserByPhoneNumber(phone)},
     maps:withMaps?new GoogleRoutes(mapsKey.value()):undefined,
@@ -73,7 +77,7 @@ function callable(method, payment = false, maps = false) {
       return await service(payment,maps)[method](request.auth, request.data ?? {},{clientKey:request.rawRequest.ip??'unknown'});
     }
     catch (error) {
-      if (error instanceof CouponError || error instanceof AiPhotoConsentError || error instanceof WalletTopupError || error instanceof CaptainAreaError || error instanceof ServiceError || error instanceof TrainingError || error instanceof PhotoCheckError || error instanceof CaptainReviewError || error instanceof PlaceSearchError || error instanceof VehicleCareError || error instanceof MonthlyPlanError) throw new HttpsError(error.code, error.message);
+      if (error instanceof PayrollError || error instanceof CouponError || error instanceof AiPhotoConsentError || error instanceof WalletTopupError || error instanceof CaptainAreaError || error instanceof ServiceError || error instanceof TrainingError || error instanceof PhotoCheckError || error instanceof CaptainReviewError || error instanceof PlaceSearchError || error instanceof VehicleCareError || error instanceof MonthlyPlanError) throw new HttpsError(error.code, error.message);
       logger.error('WashKrew operation failed', { operation: method, code: error.code ?? 'internal' });
       throw new HttpsError('internal', 'This action could not be completed. Please try again.');
     }
@@ -92,6 +96,23 @@ export const prepareMyCoupons = callable('prepareMyCoupons');
 export const previewRefundCoupon = callable('previewCoupon');
 export const getVehiclePricing = callable('getVehiclePricing');
 export const updateVehiclePricing = callable('updateVehiclePricing');
+// 7 Dec 2026 (OP-PAYROLL): payroll Captain mode, admin portal and Captain app.
+export const setOperatingModel = callable('setOperatingModel');
+export const getPayrollOverview = callable('getPayrollOverview');
+export const savePayrollSettings = callable('savePayrollSettings');
+export const setCaptainEmployment = callable('setCaptainEmployment');
+export const savePayrollCustomer = callable('savePayrollCustomer');
+export const listPayrollCustomers = callable('listPayrollCustomers');
+export const listPayrollBills = callable('listPayrollBills');
+export const recordPayrollPayment = callable('recordPayrollPayment');
+export const markPayrollReminder = callable('markPayrollReminder');
+export const getPayrollDay = callable('getPayrollDay');
+export const assignPayrollJob = callable('assignPayrollJob');
+export const setPayrollLeave = callable('setPayrollLeave');
+export const payrollCantDo = callable('payrollCantDo');
+export const payrollPhotoLink = callable('payrollPhotoLink');
+export const listPayrollAlerts = callable('listPayrollAlerts');
+export const markPayrollAlertRead = callable('markPayrollAlertRead');
 export const listRefundRequests = callable('listRefundRequests');
 export const reviewRefundRequest = callable('reviewRefundRequest', true);
 export const listIdentityReviews = callable('listIdentityReviews');
@@ -317,6 +338,9 @@ export const maintainBookings = onSchedule({ schedule: 'every 5 minutes', timeou
     try { await backend.checkBookingDeadline(doc.id); }
     catch(error) { if (!(error instanceof ServiceError)) throw error; }
   }
+  // 7 Dec 2026 (OP-PAYROLL): late alerts, missed jobs to the next day, and tomorrow's planned jobs.
+  try { await backend.sweepPayrollJobs(); }
+  catch (error) { logger.error('Payroll sweep failed', { code: error.code ?? 'internal' }); }
   const review = await db.collection('orders').where('status','==','photosReady').limit(200).get();
   for(const doc of review.docs)if(doc.data().autoApproveAt?.toMillis()<=now){
     try{await backend.approve(null,{orderId:doc.id},{automatic:true});}

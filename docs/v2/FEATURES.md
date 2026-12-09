@@ -73,6 +73,7 @@ How to use this map:
 | ID | Feature | Files |
 |---|---|---|
 | OP-ADMIN | Private admin review portal | `apps/admin/` |
+| OP-PAYROLL | Payroll Captain mode: model switch, admin customers, monthly UPI bills, day planner, missed jobs, Captain payroll features | `apps/admin/public/payroll-admin.mjs`, `backend/firebase/functions/src/payroll.mjs`, `captain/lib/features/payroll_mode.dart` |
 | OP-WEB | Website, policy pages | `apps/website/`, `release/store/policies/` |
 | OP-STORE | App Store / Play release | `release/store/`, `apps/flutter/tool/archive-ios.sh` |
 | OP-BACKEND | Firebase functions and rules (Ajay) | `backend/firebase/` |
@@ -130,3 +131,4 @@ How to use this map:
 | 8 Nov | CU-WASHCHOICE, CU-BOOKINGS, CP-OFFERS, CP-MONEY | ChatGPT handoff phases 2–5 (preview): monthly plans, referrals, vehicle not found / replacement / make-up, Captain visit pay, recurring work, cancel deductions | [CU-WASHCHOICE.md](CU-WASHCHOICE.md) | built (preview), backend needed |
 | 12 Nov | all v2 | v2 features standard in both apps (no hidden switch); Captain shows exact windows, service level, plan visit; merge guide | [V2-FEATURES.md](V2-FEATURES.md), [MERGE-GUIDE.md](MERGE-GUIDE.md) | built, backend needed |
 | 12 Nov | CU-VEHICLE | Your vehicle screen: view, edit, delete, then Book a wash (C46c) | [CU-VEHICLE.md](CU-VEHICLE.md) | built |
+| 7 Dec | OP-PAYROLL | Payroll Captain mode (phase 1): switch, customers, payments due with WhatsApp, drag-and-drop planner, Can't do / leave / end-of-day reassignment, WhatsApp before/after photo | [OP-PAYROLL.md](OP-PAYROLL.md) | built, Ajay review + deploy |
