@@ -3,9 +3,9 @@ import {fileURLToPath} from 'node:url';
 import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
 const root=fileURLToPath(new URL('../../',import.meta.url));
-export async function buildAdmin(config,output){
+export async function buildAdmin(config,output,source='apps/admin/public'){
   await mkdir(output,{recursive:true});
-  await cp(join(root,'apps/admin/public'),output,{recursive:true});
+  await cp(join(root,source),output,{recursive:true});
   await cp(join(root,'brand/washkrew-wordmark-light.svg'),join(output,'logo.svg'));
   const emulator=config.FIREBASE_USE_EMULATORS===true;
   if(emulator&&!config.FIREBASE_PROJECT_ID?.startsWith('demo-'))throw Error('Admin emulators require a demo project.');
@@ -13,13 +13,15 @@ export async function buildAdmin(config,output){
   await writeFile(join(output,'config.mjs'),'export const config='+JSON.stringify({firebase,emulator,host:emulator?'127.0.0.1':null})+';\n');
   // Old browsers may still hold the previous one-hour static asset cache.
   // Version the whole local module graph and stylesheet as one deployment.
-  const names=['admin.mjs','review-form.mjs','config.mjs','styles.css','payroll-admin.mjs','customers-admin.mjs'];
+  const names=['admin.mjs','review-form.mjs','config.mjs','styles.css','payroll-admin.mjs',...(source==='apps/admin/public'?['customers-admin.mjs']:[])];
   const sources=await Promise.all(names.map(name=>readFile(join(output,name),'utf8')));
   const hash=createHash('sha256').update(JSON.stringify(sources)).digest('hex').slice(0,16);
   const script=sources[0].replace("'./config.mjs'",`'./config.mjs?v=${hash}'`).replace("'./review-form.mjs'",`'./review-form.mjs?v=${hash}'`).replace("'./payroll-admin.mjs'",`'./payroll-admin.mjs?v=${hash}'`).replace("'./customers-admin.mjs'",`'./customers-admin.mjs?v=${hash}'`);
   await writeFile(join(output,'admin.mjs'),script);
   const index=await readFile(join(output,'index.html'),'utf8');
   await writeFile(join(output,'index.html'),index.replace('src="admin.mjs"',`src="admin.mjs?v=${hash}"`).replace('href="styles.css"',`href="styles.css?v=${hash}"`));
+  // 10 Dec 2026 (Aman): the previous admin stays available at /admin/classic/ ("old view").
+  if(source==='apps/admin/public')await buildAdmin(config,join(output,'classic'),'apps/admin/classic');
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const config=JSON.parse(await readFile(resolve(process.argv[2]??'firebase.local.json'),'utf8'));

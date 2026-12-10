@@ -135,3 +135,4 @@ table.grid{width:100%;border-collapse:collapse;font-size:15px}table.grid th{text
 .group-head small{color:var(--muted)}
 .group-head .small,button.small{min-height:30px;padding:4px 10px;font-size:13px;margin-left:auto}
 .captain-col.wide{min-width:0;flex:1 1 100%}
+.nav-foot a{color:var(--blue);font-weight:700;text-decoration:none}
