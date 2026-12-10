@@ -61,7 +61,8 @@ async function main() {
     `Source files (${files.length}):${code}`,
   ].filter(Boolean).join('\n\n');
 
-  const { text, usage } = await askGpt({ model, effort, system, user, maxOutputTokens: 20000 });
+  const { text, usage, incomplete } = await askGpt({ model, effort, system, user, maxOutputTokens: 40000, background: true, maxMinutes: 25 });
+  if (incomplete) console.warn(`GPT answer incomplete: ${incomplete}`);
   const cost = estimateCostUsd(model, usage);
   const date = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const runUrl = `${env('GITHUB_SERVER_URL', 'https://github.com')}/${repo}/actions/runs/${env('GITHUB_RUN_ID')}`;

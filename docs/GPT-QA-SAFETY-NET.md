@@ -15,7 +15,9 @@ approves all backend changes.
 | **PR second review** (`.github/workflows/gpt-pr-review.yml`) | Every pull request into `staging`, `dev` or `main`, and every new push to it | Only the PR's changed lines | One comment on the PR, updated on each push | about $0.05 to $0.40 per push (`gpt-6.2-sol`) |
 | **Weekly safety check** (`.github/workflows/gpt-safety-check.yml`) | Every Monday 03:00 India time, or on demand | Firestore and Storage rules, Cloud Functions source, admin portal source | A new GitHub issue labelled `gpt-safety-check` (you get an email); last week's is closed | about $1 to $2 per run (`gpt-6.2-astra`) |
 
-Expected total: under **$15 a month**. A hard spending cap on the OpenAI key makes
+| **GPT build** (`.github/workflows/gpt-build.yml`) | Only when someone presses Run workflow | The brief in `tools/gpt-qa/prompts/`, the current admin portal source and the list of backend functions; GPT may search the web for research | GPT's own version on the branch `gpt/admin-redesign`, shown as a draft PR marked "do not merge" | about $2 to $4 per version (`gpt-6.2-astra` with web search) |
+
+Expected total: under **$15 a month**, plus a few dollars for each GPT build. A hard spending cap on the OpenAI key makes
 anything more impossible.
 
 Both jobs run on GitHub's servers. Nothing runs on anyone's laptop, and nothing
@@ -34,8 +36,9 @@ uses Claude.
   `GoogleService-Info.plist`, real `env/*.json`, `operations.json`) and mask
   anything that looks like an API key, token, private key or Indian mobile
   number. `node tools/gpt-qa/selftest.mjs` checks this offline.
-- **OpenAI does not keep the requests** for training or later use (`store: false`;
-  OpenAI's API does not train on API data by default).
+- **OpenAI does not train on these requests** (API data is not used for training by
+  default). Requests run in OpenAI's background mode so long answers never time
+  out, which means OpenAI keeps them for up to 30 days.
 - **Spending cap.** The OpenAI key lives in its own OpenAI project with a monthly
   budget. When the budget is reached, GPT simply stops; nothing else breaks.
 - **Never blocks the team.** If GPT is down, out of budget or the key is missing,
@@ -69,10 +72,36 @@ uses Claude.
    https://github.com/desicode-blip/wheelio-both-apps/settings, scroll to
    **Danger Zone > Change repository visibility > Make private**.
 6. **Merge the PR** that added these files into `staging`, and also into `dev`.
-   GitHub only runs the weekly schedule from the default branch (`dev`).
+   GitHub only runs the weekly schedule, and only shows the Run workflow button,
+   from the default branch (`dev`).
 
 To try the safety check straight away: **Actions > GPT weekly safety check > Run
 workflow**, optionally typing a focus such as `wallet refunds and coupons`.
+
+## GPT's competing admin portal redesign (10 December 2026)
+
+Aman asked for two independent redesigns of the admin portal, one by Claude and
+one by GPT, to compare side by side. GPT's brief is
+`tools/gpt-qa/prompts/admin-redesign.md`: customer search as the home page (all
+customers, by phone, by locality), a side menu with modules such as Pricing and
+Payroll, no redundant fields such as routine change notes, built for thousands of
+customers and Captains, and based on web research into the best dashboards.
+
+To run it: **Actions > GPT build > Run workflow**, task `admin-redesign`. It takes
+about 10 to 40 minutes. To ask for a revision, run it again and type the feedback
+in the feedback box; GPT receives its previous version and the feedback.
+
+Limits on this job:
+- GPT's files are accepted only under `apps/admin/gpt/`, only as html, css,
+  js/mjs, md, json or svg, and with a size limit. Anything else is refused.
+- They are committed only to the `gpt/admin-redesign` branch. The workflow refuses
+  any branch that does not start with `gpt/`, and it never deploys.
+- GPT's version runs on made-up mock data, so comparing it needs no login and never
+  touches real customers. Backend functions it needs that do not exist yet (such as
+  customer search by phone or locality) are described in
+  `apps/admin/gpt/BACKEND-CONTRACT.md` for Ajay, not built.
+- It runs even while the repository is public, because a design is not a security
+  report. The current portal code is already in the repository.
 
 ## Optional settings (repository variables)
 
@@ -86,7 +115,9 @@ optional.
 | `GPT_QA_REVIEW_EFFORT` | `high` | Reasoning effort for PR reviews |
 | `GPT_QA_SAFETY_MODEL` | `gpt-6.2-astra` | Model for the weekly safety check |
 | `GPT_QA_SAFETY_EFFORT` | `high` | Reasoning effort for the safety check |
-| `GPT_QA_BRANCH` | `staging` | Branch the weekly safety check reads |
+| `GPT_QA_BUILD_MODEL` | `gpt-6.2-astra` | Model for GPT builds |
+| `GPT_QA_BUILD_EFFORT` | `high` | Reasoning effort for GPT builds |
+| `GPT_QA_BRANCH` | `staging` | Branch the weekly safety check reads, and the starting point for GPT builds |
 | `GPT_QA_ALLOW_PUBLIC` | off | `true` lets GPT post while the repository is public |
 
 ## How findings flow
@@ -115,6 +146,7 @@ optional.
 
 - `.github/workflows/gpt-pr-review.yml`, `.github/workflows/gpt-safety-check.yml`
 - `tools/gpt-qa/lib.mjs` shared helpers (filters, masking, OpenAI and GitHub calls)
+- `.github/workflows/gpt-build.yml`, `tools/gpt-qa/build-admin-redesign.mjs`
 - `tools/gpt-qa/review-pr.mjs`, `tools/gpt-qa/safety-check.mjs`
 - `tools/gpt-qa/prompts/` GPT's written instructions, in plain English
 - `tools/gpt-qa/selftest.mjs` offline check of the secret filters

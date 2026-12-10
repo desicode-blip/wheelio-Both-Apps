@@ -44,10 +44,32 @@ export function clip(text, maxChars) {
   return { text: `${text.slice(0, maxChars)}\n\n[... clipped at ${maxChars} characters to control cost ...]`, clipped: true };
 }
 
-// One call to the OpenAI Responses API. Returns { text, usage }.
-export async function askGpt({ model, effort, system, user, maxOutputTokens = 8000 }) {
-  const key = env('OPENAI_API_KEY');
-  if (!key) throw new Error('OPENAI_API_KEY is not set');
+function outputText(json) {
+  return (json.output_text ?? (json.output ?? [])
+    .flatMap((item) => item.content ?? [])
+    .filter((c) => c.type === 'output_text')
+    .map((c) => c.text)
+    .join('\n') ?? '').trim();
+}
+
+async function openai(path, { method = 'GET', body } = {}) {
+  const res = await fetch(`https://api.openai.com/v1${path}`, {
+    method,
+    headers: { authorization: `Bearer ${env('OPENAI_API_KEY')}`, 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(4 * 60 * 1000),
+  });
+  const json = await res.json().catch(() => ({}));
+  return { res, json };
+}
+
+// One call to the OpenAI Responses API. Returns { text, usage, webSearches }.
+// background: true queues the request at OpenAI and polls it, so a slow answer
+// (long reasoning, a whole redesign) never hits an HTTP timeout. OpenAI keeps
+// background requests for up to 30 days so they can be polled; the API does not
+// train on them. Secrets are filtered and masked before anything is sent.
+export async function askGpt({ model, effort, system, user, maxOutputTokens = 8000, tools, textFormat, background = false, maxMinutes = 40 }) {
+  if (!env('OPENAI_API_KEY')) throw new Error('OPENAI_API_KEY is not set');
   const body = {
     model,
     input: [
@@ -55,35 +77,44 @@ export async function askGpt({ model, effort, system, user, maxOutputTokens = 80
       { role: 'user', content: user },
     ],
     max_output_tokens: maxOutputTokens,
-    store: false,
+    store: background,
+    ...(background ? { background: true } : {}),
+    ...(effort ? { reasoning: { effort } } : {}),
+    ...(tools ? { tools } : {}),
+    ...(textFormat ? { text: { format: textFormat } } : {}),
   };
-  if (effort) body.reasoning = { effort };
   if (env('GPT_QA_DRY_RUN') === 'true') {
     // Local check of what would be sent, without spending anything.
     const chars = system.length + user.length;
-    console.log(`[dry run] would send ${chars} characters (about ${Math.round(chars / 4)} tokens) to ${model}`);
-    return { text: '_Dry run: GPT was not called._', usage: { input_tokens: Math.round(chars / 4), output_tokens: 0 } };
+    console.log(`[dry run] would send ${chars} characters (about ${Math.round(chars / 4)} tokens) to ${model}${tools ? ' with ' + tools.map((t) => t.type).join(', ') : ''}`);
+    return { text: '', usage: { input_tokens: Math.round(chars / 4), output_tokens: 0 }, dryRun: true };
   }
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15 * 60 * 1000),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (res.ok) {
-      const text = json.output_text ?? (json.output ?? [])
-        .flatMap((item) => item.content ?? [])
-        .filter((c) => c.type === 'output_text')
-        .map((c) => c.text)
-        .join('\n');
-      return { text: (text || '').trim(), usage: json.usage ?? {} };
+    let { res, json } = await openai('/responses', { method: 'POST', body });
+    if (res.ok && background) {
+      const deadline = Date.now() + maxMinutes * 60 * 1000;
+      while (['queued', 'in_progress'].includes(json.status) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15_000));
+        ({ res, json } = await openai(`/responses/${json.id}`));
+        if (!res.ok) break;
+      }
+      if (res.ok && ['queued', 'in_progress'].includes(json.status)) {
+        await openai(`/responses/${json.id}/cancel`, { method: 'POST' }).catch(() => {});
+        throw new Error(`GPT did not finish within ${maxMinutes} minutes; the request was cancelled.`);
+      }
     }
-    lastError = new Error(`OpenAI ${res.status}: ${json?.error?.message ?? 'unknown error'}`);
+    if (res.ok && (json.status === 'completed' || json.status === 'incomplete' || !json.status)) {
+      return {
+        text: outputText(json),
+        usage: json.usage ?? {},
+        webSearches: json.tool_usage?.web_search?.num_requests ?? 0,
+        incomplete: json.status === 'incomplete' ? json.incomplete_details?.reason ?? 'unknown' : '',
+      };
+    }
+    lastError = new Error(`OpenAI ${res.status} ${json.status ?? ''}: ${json?.error?.message ?? 'unknown error'}`);
     // A 4xx (bad key, spend cap reached, bad model name) will not fix itself; a 5xx might.
-    if (res.status < 500) break;
+    if (res.status < 500 && res.ok === false) break;
     await new Promise((r) => setTimeout(r, attempt * 10_000));
   }
   throw lastError;

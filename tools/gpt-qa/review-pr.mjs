@@ -64,7 +64,7 @@ async function main() {
     `Diff:\n${clippedDiff}`,
   ].join('\n\n');
 
-  const { text, usage } = await askGpt({ model, effort, system, user, maxOutputTokens: 8000 });
+  const { text, usage } = await askGpt({ model, effort, system, user, maxOutputTokens: 16000, background: true, maxMinutes: 15 });
   const cost = estimateCostUsd(model, usage);
   const footer = [
     '',
