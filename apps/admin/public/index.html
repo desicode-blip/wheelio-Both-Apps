@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>WashKrew · Admin</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="styles.css"><script type="module" src="admin.mjs"></script></head>
-<body>
+<body><div class="progress" aria-hidden="true"></div>
   <!-- 10 Dec 2026 (Aman): one app shell. Side menu on the left (a hamburger on small screens),
        "Customers" search is the home page, every other tool is its own page. -->
   <section id="signin" class="login-screen">
@@ -32,12 +32,12 @@
       </header>
       <p id="message" role="status" aria-live="polite" hidden></p>
       <main>
-        <div class="page" data-page="customers"><section id="customers-workspace"></section></div>
+        <div class="page" data-page="customers"><section id="model-switch" class="model-card"></section><section id="customers-workspace"></section></div>
         <div class="page" data-page="captains" hidden>
           <section id="workspace" hidden>
-            <div class="page-head"><div><h1>Captains</h1><p class="muted">Review new Captain applications.</p></div><div class="tools"><button id="refresh">Refresh</button></div></div>
+            <div class="page-head"><div><h1>Captains</h1><p class="muted">Review applications, and pause or deactivate Captains.</p></div><div class="tools"><button id="refresh">Refresh</button></div></div>
             <div class="layout">
-              <aside class="card list-card"><label for="status">Show</label><select id="status"><option value="underReview">Awaiting review</option><option value="changesRequested">Corrections requested</option><option value="approved">Approved</option><option value="notSubmitted">Not submitted</option><option value="all">All applications</option></select><div id="applications" aria-live="polite"></div><button id="more" hidden>Load more</button></aside>
+              <aside class="card list-card"><label for="status">Show</label><select id="status"><option value="underReview">Awaiting review</option><option value="changesRequested">Corrections requested</option><option value="approved">Approved</option><option value="notSubmitted">Not submitted</option><option value="deactivated">Deactivated</option><option value="all">All</option></select><div id="applications" aria-live="polite"></div><button id="more" hidden>Load more</button></aside>
               <article id="detail" class="card"></article>
             </div>
           </section>

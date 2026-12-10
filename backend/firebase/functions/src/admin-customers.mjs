@@ -45,19 +45,22 @@ export async function listAdminCustomers(s, auth, data = {}) {
   await requireCaptainReviewer(s, auth);
   const phone = digits(data.phone).slice(-10), locality = key(data.locality), q = key(data.query);
   if (data.phone && phone.length < 3) fail('invalid-argument', 'Type at least 3 digits of the phone number.');
+  const payrollMode = data.model === 'payroll';
   const [users, offline, approved, waiting] = await Promise.all([
-    s.db.collection('users').where('roles', 'array-contains', 'customer').limit(MAX_SCAN).get(),
-    s.db.collection('payrollCustomers').limit(MAX_SCAN).get(),
-    s.db.collection('captains').where('approved', '==', true).count().get(),
+    data.model === 'payroll' ? {docs: [], size: 0} : s.db.collection('users').where('roles', 'array-contains', 'customer').limit(MAX_SCAN).get(),
+    data.model === 'marketplace' ? {docs: [], size: 0} : s.db.collection('payrollCustomers').limit(MAX_SCAN).get(),
+    payrollMode ? s.db.collection('captains').where('employment', '==', 'payroll').count().get() : s.db.collection('captains').where('approved', '==', true).count().get(),
     s.db.collection('captains').where('kycStatus', '==', 'underReview').count().get(),
   ]);
   const all = [...users.docs.map(appCustomer), ...offline.docs.map(offlineCustomer)].filter(Boolean);
   const counts = new Map();
-  for (const c of all) for (const l of c.localities) {
+  for (const c of all) if (!data.model || c.kind === (data.model === 'payroll' ? 'offline' : 'app')) for (const l of c.localities) {
     const k = key(l), e = counts.get(k) ?? {name: l, count: 0};
     e.count++; counts.set(k, e);
   }
-  let rows = all;
+  // 10 Dec 2026 (Aman): master switch. Payroll mode lists offline (payroll) customers, Marketplace lists app customers.
+  const model = data.model === 'payroll' ? 'offline' : data.model === 'marketplace' ? 'app' : null;
+  let rows = model ? all.filter(c => c.kind === model) : all;
   if (phone) rows = rows.filter(c => digits(c.phone).includes(phone));
   if (locality) rows = rows.filter(c => c.localities.some(l => key(l) === locality));
   if (q) rows = rows.filter(c => key(c.name).includes(q) || digits(c.phone).includes(digits(q) || '\u0000'));

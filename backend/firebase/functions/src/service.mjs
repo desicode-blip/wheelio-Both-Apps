@@ -3,6 +3,7 @@ import {earningsPolicy,capturedEarnings,platformCommission} from './earning-poli
 import {getVehiclePricing,updateVehiclePricing} from './vehicle-pricing.mjs';
 import * as payroll from './payroll.mjs';
 import {listAdminCustomers,getAdminCustomer} from './admin-customers.mjs';
+import {setCaptainAccess} from './captain-access.mjs';
 import {prepareRefundRequest,listRefundRequests,reviewRefundRequest} from './refund-requests.mjs';
 import {migrateLegacyValue,migrateAfterCommit} from './coupon-migration.mjs';
 import {couponValue} from './coupon-ledger.mjs';
@@ -63,6 +64,7 @@ export class WashKrewService {
   savePayrollCustomer(auth,data){return payroll.savePayrollCustomer(this,auth,data);}
   listPayrollCustomers(auth,data){return payroll.listPayrollCustomers(this,auth,data);}
   smartPlanPayrollDay(auth,data){return payroll.smartPlanPayrollDay(this,auth,data);}
+  setCaptainAccess(auth,data){return setCaptainAccess(this,auth,data);}
   listAdminCustomers(auth,data){return listAdminCustomers(this,auth,data);}
   getAdminCustomer(auth,data){return getAdminCustomer(this,auth,data);}
   listPayrollBills(auth,data){return payroll.listPayrollBills(this,auth,data);}
@@ -840,6 +842,7 @@ export class WashKrewService {
   }
   async submitCaptainApplication(auth, data) {
     const uid = this.actor(auth), cfg = await this.config();
+    if((await this.db.doc(`captains/${uid}`).get()).data()?.deactivated)fail('permission-denied','This Captain account was closed by WashKrew. Contact info@washkrew.com.');
     const societyIds = [...new Set(data.societyIds ?? [])];
     if (!areaPolicy(cfg) && (!societyIds.length || societyIds.length > 10 || societyIds.some(s => !cfg.societies?.some(c => c.id === s && c.active)))) fail('invalid-argument', 'Choose available societies.');
     const current=(await this.db.doc(`captains/${uid}`).get()).data();

@@ -25,19 +25,25 @@ export async function requireCaptainReviewer(service,auth,{fresh=false}={}){
 
 function summary(snapshot){
   const c=snapshot.data();
-  return {id:snapshot.id,name:c.name??'',phone:c.phone??'',status:c.kycStatus??'notSubmitted',approved:c.approved===true,
+  return {id:snapshot.id,name:c.name??'',phone:c.phone??'',status:c.kycStatus??'notSubmitted',approved:c.approved===true,paused:!!c.pausedAt,deactivated:c.deactivated===true,employment:c.employment??'marketplace',
     paymentMode:c.paymentMode??'test',submittedAt:millis(c.submittedAt),updatedAt:millis(c.updatedAt),version:version(snapshot)};
 }
 
 export async function listCaptainApplications(service,auth,data){
   const reviewer=await requireCaptainReviewer(service,auth),status=data.status??'underReview';
-  if(!['all','notSubmitted','underReview','changesRequested','approved'].includes(status))fail('invalid-argument','Choose an application status.');
+  if(!['all','notSubmitted','underReview','changesRequested','approved','deactivated'].includes(status))fail('invalid-argument','Choose an application status.');
+  // 10 Dec 2026 (Aman): the master switch shows payroll Captains in Payroll mode and the rest in Marketplace mode.
+  if(data.employment==='payroll'){
+    const rows=await service.db.collection('captains').where('employment','==','payroll').limit(100).get(),cfg=await service.config();
+    const list=rows.docs.map(summary).filter(c=>status==='all'||c.status===status).sort((a,b)=>a.name.localeCompare(b.name));
+    return {reviewer:reviewer.email,paymentMode:cfg.paymentMode??'test',applications:list,nextCursor:null};
+  }
   let query=service.db.collection('captains');
   if(status!=='all')query=query.where('kycStatus','==',status);
   query=query.orderBy(FieldPath.documentId());
   if(data.cursor)query=query.startAfter(uid(data.cursor));
   const [rows,cfg]=await Promise.all([query.limit(31).get(),service.config()]);
-  return {reviewer:reviewer.email,paymentMode:cfg.paymentMode??'test',applications:rows.docs.slice(0,30).map(summary),nextCursor:rows.size>30?rows.docs[29].id:null};
+  return {reviewer:reviewer.email,paymentMode:cfg.paymentMode??'test',applications:rows.docs.slice(0,30).map(summary).filter(c=>data.employment!=='marketplace'||c.employment!=='payroll'),nextCursor:rows.size>30?rows.docs[29].id:null};
 }
 
 export async function getCaptainApplication(service,auth,data){

@@ -19,14 +19,15 @@ const phoneText = p => { const d = String(p ?? '').replace(/\D/g, ''); return d.
 const waLink = p => 'https://wa.me/' + String(p ?? '').replace(/\D/g, '');
 const STATUS = {pendingPayment: 'Awaiting payment', paid: 'Booked', onTheWay: 'On the way', washing: 'Washing', photosReady: 'Photos sent', approved: 'Done', cancelled: 'Cancelled', disputed: 'Disputed', planned: 'Planned', missed: 'Missed'};
 
-export function initCustomers({call, message, root}) {
+export function initCustomers({call, message, root, getModel = () => null}) {
   let mode = 'all', locality = '', phone = '', nameQuery = '', data = null, seq = 0, timer = null, drawer = null;
 
   async function load(extra = {}) {
     const n = ++seq, digits = phone.replace(/\D/g, '');
     const query = mode === 'phone' ? (digits.length >= 3 ? {phone} : {}) : mode === 'locality' ? (locality ? {locality} : {}) : (nameQuery ? {query: nameQuery} : {});
     try {
-      const r = await call('listAdminCustomers', {...query, ...extra});
+      const model = getModel();
+      const r = await call('listAdminCustomers', {...query, ...extra, ...(model ? {model} : {})});
       if (n !== seq) return;
       data = extra.offset ? {...r, customers: [...(data?.customers ?? []), ...r.customers]} : r;
       render();
@@ -36,13 +37,14 @@ export function initCustomers({call, message, root}) {
   function kpis() {
     const d = data;
     const tile = (label, value, href, cls) => h(href ? 'a' : 'div', {class: 'kpi' + (cls ? ' ' + cls : ''), href}, h('small', {}, label), h('strong', {}, value ?? '—'));
+    const n = v => v?.toLocaleString('en-IN');
+    if (getModel() === 'payroll') return h('div', {class: 'kpis'},
+      tile('Payroll customers', n(d?.total)), tile('Localities', n(d?.localities?.length)),
+      tile('Payroll Captains', n(d?.captains?.approved), '#/captains'), tile('Plan today', '→', '#/payroll'));
     return h('div', {class: 'kpis'},
-      tile('Registered customers', d?.total?.toLocaleString('en-IN')),
-      tile('Using the app', d?.appCustomers?.toLocaleString('en-IN')),
-      tile('Offline (payroll)', d?.offlineCustomers?.toLocaleString('en-IN')),
-      tile('Localities', d?.localities?.length?.toLocaleString('en-IN')),
-      tile('Captains working', d?.captains?.approved?.toLocaleString('en-IN'), '#/captains'),
-      tile('Captains to review', d?.captains?.awaitingReview?.toLocaleString('en-IN'), '#/captains', d?.captains?.awaitingReview ? 'alert-kpi' : ''));
+      tile('App customers', n(d?.total)), tile('Localities', n(d?.localities?.length)),
+      tile('Captains working', n(d?.captains?.approved), '#/captains'),
+      tile('Captains to review', n(d?.captains?.awaitingReview), '#/captains', d?.captains?.awaitingReview ? 'alert-kpi' : ''));
   }
 
   function controls() {
@@ -74,7 +76,7 @@ export function initCustomers({call, message, root}) {
     const box = h('div', {class: 'card', style: 'margin-top:16px'});
     if (mode === 'locality' && !locality) { box.append(h('div', {class: 'empty'}, h('h2', {}, 'Choose a locality'), h('p', {}, 'Everyone registered there will show up here.'))); return box; }
     if (mode === 'phone' && phone.replace(/\D/g, '').length < 3) { box.append(h('div', {class: 'empty'}, h('h2', {}, 'Search by phone number'), h('p', {}, 'Start typing the number above.'))); return box; }
-    if (!data) { box.append(h('p', {class: 'muted'}, 'Loading customers…')); return box; }
+    if (!data) { box.append(h('div', {class: 'loader'}, h('span', {class: 'spin'}), h('span', {}, 'Loading customers…'))); return box; }
     const title = mode === 'locality' ? `${data.matched} in ${locality}` : mode === 'phone' || nameQuery ? `${data.matched} match${data.matched === 1 ? '' : 'es'}${nameQuery ? ` for “${nameQuery}”` : ''}` : `${data.matched} customers`;
     box.append(h('div', {class: 'results-head'}, h('h2', {style: 'margin:0'}, title), data.truncated ? h('small', {}, 'Showing the newest 5,000 app customers.') : null));
     if (!data.customers.length) { box.append(h('div', {class: 'empty'}, h('p', {}, 'No customers found.'))); return box; }

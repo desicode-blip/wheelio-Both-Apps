@@ -68,38 +68,16 @@ export function initPayroll({call, message, root}) {
       h('div', {className: 'page-head'},
         h('div', {}, h('h1', {}, 'Payroll & planner'), h('p', {className: 'muted'}, 'How jobs reach Captains, the day plan, offline customers and monthly payments.')),
         h('span', {className: 'badge ' + (payroll ? 'payroll' : ''), id: 'model-badge'}, payroll ? 'Payroll Captains' : 'Open marketplace')),
-      modelSwitch(),
       payroll ? h('nav', {className: 'tabs', role: 'tablist'},
         ...[['planner', 'Day planner'], ['customers', 'Payroll customers'], ['payments', 'Payments due'], ['alerts', 'Alerts'], ['settings', 'Settings and Captains']]
           .map(([id, label]) => h('button', {role: 'tab', 'aria-selected': String(tab === id), id: 'tab-' + id, onclick: () => { tab = id; render(); }}, label,
             id === 'alerts' ? h('span', {className: 'count', id: 'alert-count', hidden: true}) : null))) : null,
-      payroll ? body : h('p', {className: 'muted'}, 'Switch to Payroll to plan jobs for salaried Captains, add customers yourself and collect monthly payments by UPI.'));
+      payroll ? body : h('p', {className: 'muted'}, 'Payroll is off. Use the Business mode switch on the Customers page to turn it on.'));
     if (!payroll) return;
     ({planner, customers, payments, alerts, settings})[tab](body);
     refreshAlertCount();
   }
 
-  // ----- the switch -----
-  function modelSwitch() {
-    const payroll = overview.model === 'payroll', target = payroll ? 'marketplace' : 'payroll';
-    const changes = target === 'payroll'
-      ? ['Customers are added by admin; the app sign-up stays open but new jobs come from the planner.', 'Customers pay a fixed monthly package to the company UPI ID.', 'Payroll Captains get planned jobs only: no job offers, no per-job earnings, no penalties.', 'Jobs not finished by the end of the workday move to the next day and you are alerted.']
-      : ['Customers book and pay in the app again.', 'Jobs are offered to nearby online Captains.', 'Planned payroll jobs that already exist stay as they are.'];
-    const box = h('div', {className: 'switch-confirm', hidden: true},
-      h('h3', {}, `Switch to ${target === 'payroll' ? 'Payroll' : 'Marketplace'}?`), h('ul', {}, changes.map(c => h('li', {}, c))),
-      h('div', {className: 'actions'},
-        h('button', {className: 'primary', onclick: async () => {
-          // 10 Dec 2026 (Aman): no change note; the server records who switched and when.
-          await run(() => call('setOperatingModel', {model: target}), `Switched to ${target === 'payroll' ? 'Payroll' : 'Marketplace'}.`);
-          await show();
-        }}, 'Confirm switch'),
-        h('button', {onclick: () => { box.hidden = true; }}, 'Cancel')));
-    return h('div', {className: 'model-switch'},
-      h('p', {}, payroll ? 'Payroll mode is on. Captains marked as payroll see planned jobs only.' : 'Marketplace mode is on. Jobs are offered to nearby Captains.'),
-      h('button', {id: 'switch-model', onclick: () => { box.hidden = false; }}, payroll ? 'Switch to Marketplace' : 'Switch to Payroll'), box);
-  }
-
-  // ----- day planner -----
   let plannerDay = todayIST();
   // 10 Dec 2026 (Aman): pick one Captain (or see everyone), drag customers or a whole
   // parking-level group onto their day, or let Smart plan group the day so each Captain

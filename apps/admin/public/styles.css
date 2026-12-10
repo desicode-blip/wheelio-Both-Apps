@@ -136,3 +136,35 @@ table.grid{width:100%;border-collapse:collapse;font-size:15px}table.grid th{text
 .group-head .small,button.small{min-height:30px;padding:4px 10px;font-size:13px;margin-left:auto}
 .captain-col.wide{min-width:0;flex:1 1 100%}
 .nav-foot a{color:var(--blue);font-weight:700;text-decoration:none}
+/* 10 Dec 2026 round 2: loaders, pop-up confirmations, status stamp, Captain access, master switch */
+.progress{position:fixed;top:0;left:0;right:0;height:3px;z-index:100;overflow:hidden;opacity:0;transition:opacity .2s;pointer-events:none}
+.progress::before{content:"";position:absolute;inset:0;width:40%;background:var(--blue);animation:bar 1s ease-in-out infinite}
+body.busy .progress{opacity:1}body.busy{cursor:progress}
+@keyframes bar{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+.loader{display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;color:var(--muted);font-weight:700}
+.spin{width:22px;height:22px;border:3px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%);z-index:200;display:flex;align-items:center;gap:14px;max-width:min(560px,calc(100vw - 32px));padding:16px 22px;border-radius:14px;color:white;font-size:17px;font-weight:700;box-shadow:0 12px 32px rgba(16,24,40,.25);animation:toastin .25s ease-out;transition:opacity .4s,transform .4s}
+.toast.ok{background:var(--green)}.toast.error{background:var(--red)}
+.toast.out{opacity:0;transform:translate(-50%,16px)}
+.toast-icon{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,.25);display:grid;place-items:center;font-size:18px;flex:none}
+@keyframes toastin{from{opacity:0;transform:translate(-50%,24px)}to{opacity:1;transform:translate(-50%,0)}}
+.stamp{font-size:28px;font-weight:800;letter-spacing:.02em;text-align:center;padding:18px;border-radius:14px;margin:0 0 16px;border:2px solid}
+.stamp.ok{background:#e9f7ef;color:var(--green);border-color:#9fd8b6}
+.stamp.warn{background:#fff6e5;color:#9a5b00;border-color:#f3cf8a}
+.stamp.bad{background:#fff0ed;color:var(--red);border-color:#f4b3a8}
+.confirm-box{margin-top:12px;padding:14px 16px;border:1px solid #f4b3a8;background:#fff8f6;border-radius:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.confirm-box p,.confirm-box strong,.confirm-box ul{flex-basis:100%;margin:0}
+.confirm-box ul{padding-left:20px;color:var(--muted)}
+.model-card .confirm-box{border-color:#b9cbff;background:var(--blue-soft)}
+.danger{background:var(--red);color:white;border-color:var(--red)}.danger:hover{background:#912018}
+.danger-outline{color:var(--red);border-color:#f4b3a8}.danger-outline:hover{background:#fff0ed;border-color:var(--red)}
+.model-card{margin:0 0 20px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;background:white;border:2px solid var(--blue);border-radius:var(--radius);padding:18px 22px;box-shadow:var(--shadow)}
+.model-card.payroll{border-color:var(--green)}
+.model-card small{display:block;text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+.model-card strong{font-size:17px}
+.mode-toggle{display:inline-flex;background:var(--canvas);border:1px solid var(--line);border-radius:14px;padding:5px;gap:5px}
+.mode-toggle button{border:0;background:transparent;min-height:46px;min-width:140px;font-size:16px;border-radius:10px;color:var(--muted)}
+.mode-toggle button[aria-pressed=true]{background:var(--blue);color:white}
+.model-card.payroll .mode-toggle button[aria-pressed=true]{background:var(--green)}
+@media (max-width:800px){.mode-toggle button{min-width:110px}}

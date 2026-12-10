@@ -105,6 +105,7 @@ export const savePayrollCustomer = callable('savePayrollCustomer');
 export const listPayrollCustomers = callable('listPayrollCustomers');
 export const listAdminCustomers = callable('listAdminCustomers');
 export const smartPlanPayrollDay = callable('smartPlanPayrollDay');
+export const setCaptainAccess = callable('setCaptainAccess');
 export const getAdminCustomer = callable('getAdminCustomer');
 export const listPayrollBills = callable('listPayrollBills');
 export const recordPayrollPayment = callable('recordPayrollPayment');

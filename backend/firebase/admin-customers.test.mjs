@@ -54,3 +54,32 @@ test('customer detail shows addresses and recent washes; only reviewers can sear
   assert.equal(off.customer.monthlyPricePaise, 99900);
   await assert.rejects(service.listAdminCustomers({uid: 'x', token: {phone_number: '+919800000000'}}, {}), /verified Google account|Captain review access/);
 });
+
+test('10 Dec: master switch filters customers by model', async () => {
+  assert.deepEqual((await service.listAdminCustomers(admin(), {model: 'payroll'})).customers.map(c => c.id), ['pc1']);
+  const m = await service.listAdminCustomers(admin(), {model: 'marketplace'});
+  assert.deepEqual(m.customers.map(c => c.id), ['u2', 'u1']);
+  assert.ok(!m.localities.some(l => l.count > 1 && l.name === 'Prestige High Fields'));
+});
+
+test('10 Dec: approved Captains can be paused, resumed, deactivated and sent for deletion', async () => {
+  await db.doc('captains/c1').set({approved: true, kycStatus: 'approved', workStatus: 'probation', online: true, name: 'Anil', phone: '+919800000009'});
+  assert.equal((await service.setCaptainAccess(admin(), {captainId: 'c1', action: 'pause'})).status, 'paused');
+  let c = (await db.doc('captains/c1').get()).data();
+  assert.equal(c.workStatus, 'blocked'); assert.equal(c.online, false); assert.equal(c.approved, true);
+  await service.setCaptainAccess(admin(), {captainId: 'c1', action: 'resume'});
+  c = (await db.doc('captains/c1').get()).data();
+  assert.equal(c.workStatus, 'probation'); assert.equal(c.pausedAt, undefined);
+  await db.doc('orders/busy').set({captainId: 'c1', status: 'washing'});
+  await assert.rejects(service.setCaptainAccess(admin(), {captainId: 'c1', action: 'deactivate'}), /job in progress/);
+  await db.doc('orders/busy').update({status: 'approved'});
+  const r = await service.setCaptainAccess(admin(), {captainId: 'c1', action: 'delete'});
+  assert.match(r.deletionReference, /^DEL-/);
+  c = (await db.doc('captains/c1').get()).data();
+  assert.equal(c.approved, false); assert.equal(c.kycStatus, 'deactivated'); assert.equal(c.deactivated, true);
+  const req = (await db.collection('accountDeletionRequests').get()).docs[0].data();
+  assert.equal(req.role, 'captain'); assert.equal(req.status, 'new');
+  await assert.rejects(service.submitCaptainApplication({uid: 'c1', token: {phone_number: '+919800000009'}}, {}), /closed by WashKrew/);
+  const old = {...admin(), token: {...admin().token, auth_time: Math.floor(now / 1000) - 3600}};
+  await assert.rejects(service.setCaptainAccess(old, {captainId: 'c1', action: 'resume'}), /Verify your Google session/);
+});

@@ -34,16 +34,14 @@ test('the UPI link and WhatsApp reminder carry the exact amount', () => {
   assert.match(whatsappURL('+91 98765 43210', 'hi'), /^https:\/\/wa\.me\/919876543210\?text=hi$/);
 });
 
-test('marketplace mode shows only the switch, and switching needs no note', async () => {
+test('marketplace mode hides the planner and points to the home-page master switch', async () => {
   const {call, calls} = fakeServer('marketplace');
-  const messages = [];
-  portal = initPayroll({call, message: (t, e) => messages.push([t, e]), root: document.getElementById('payroll-workspace')});
+  portal = initPayroll({call, message: () => {}, root: document.getElementById('payroll-workspace')});
   await portal.show(); await settle();
   assert.equal(document.querySelector('.tabs'), null);
-  document.getElementById('switch-model').click();
-  assert.equal(document.querySelector('.switch-confirm textarea'), null);
-  document.querySelector('.switch-confirm .primary').click(); await settle();
-  assert.deepEqual(calls.find(c => c.name === 'setOperatingModel').data, {model: 'payroll'});
+  assert.equal(document.getElementById('switch-model'), null);
+  assert.match(document.getElementById('payroll-workspace').textContent, /Business mode switch/);
+  assert.equal(calls.some(c => c.name === 'setOperatingModel'), false);
   portal.hide();
 });
 

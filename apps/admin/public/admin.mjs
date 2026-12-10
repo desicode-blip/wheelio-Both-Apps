@@ -12,7 +12,7 @@ if(config.emulator){
 }
 await setPersistence(auth,browserSessionPersistence);
 const base=config.emulator?'http://127.0.0.1:5001/'+config.firebase.projectId+'/asia-south1/':'https://asia-south1-'+config.firebase.projectId+'.cloudfunctions.net/';
-const labels={underReview:'Awaiting review',notSubmitted:'Not submitted',changesRequested:'Corrections requested',approved:'Approved'};
+const labels={underReview:'Awaiting review',notSubmitted:'Not submitted',changesRequested:'Corrections requested',approved:'Approved',deactivated:'Deactivated'};
 let deletionCursor=null,deletionGeneration=0;
 let generation=0,selection=0,cursor=null,selected=null,mode='test',busy=false,photoURLs=[];
 // 10 Dec 2026: actions that change things need a Google sign-in from the last 30 minutes.
@@ -20,7 +20,9 @@ let generation=0,selection=0,cursor=null,selected=null,mode='test',busy=false,ph
 const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel']);
 async function reverify(){const u=auth.currentUser;if(!u)return;const provider=new GoogleAuthProvider();provider.setCustomParameters({login_hint:u.email??''});await reauthenticateWithPopup(u,provider);await u.getIdToken(true);}
 async function ensureFresh(){const u=auth.currentUser;if(!u?.getIdTokenResult)return;const t=await u.getIdTokenResult();if(Date.now()-Date.parse(t.authTime)>25*60000)await reverify();}
-const rawCall=async(name,data={})=>(await httpsCallable(functions,name,{timeout:30000})(data)).data;
+let pendingCalls=0;
+function busyBar(d){pendingCalls=Math.max(0,pendingCalls+d);document.body.classList.toggle('busy',pendingCalls>0);}
+const rawCall=async(name,data={})=>{busyBar(1);try{return (await httpsCallable(functions,name,{timeout:30000})(data)).data;}finally{busyBar(-1);}};
 const call=async(name,data={})=>{
   if(!FRESH.has(name))return rawCall(name,data);
   try{await ensureFresh();}catch{throw Error('Please finish the Google sign-in pop-up to save this.');}
@@ -29,10 +31,22 @@ const call=async(name,data={})=>{
 };
 const element=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 const date=t=>t?new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(t)+' IST':'—';
-function message(text,error=false){$('message').textContent=text;$('message').className=error?'error':'';$('message').hidden=!text;}
+// 10 Dec 2026 (Aman): confirmations pop up as a toast; "…" progress texts show the loader instead.
+function toast(text,kind='ok'){
+  const t=element('div',undefined,'toast '+kind);t.setAttribute('role',kind==='ok'?'status':'alert');
+  t.append(element('span',kind==='ok'?'✓':'!','toast-icon'),element('span',text));document.body.append(t);
+  setTimeout(()=>t.classList.add('out'),kind==='ok'?3500:6000);setTimeout(()=>t.remove(),kind==='ok'?4000:6500);
+}
+function message(text,error=false){
+  if(!text||text.endsWith('…')){if(!text){$('message').hidden=true;$('message').textContent='';}return;}
+  if(error){$('message').textContent=text;$('message').className='error';$('message').hidden=false;}
+  toast(text,error?'error':'ok');
+}
+const spinner=(text='Loading…')=>{const e=element('div',undefined,'loader');e.append(element('span',undefined,'spin'),element('span',text));return e;};
+const unspin=el=>el.querySelector(':scope > .loader')?.remove();
 // 7 Dec 2026 (OP-PAYROLL): operating-model switch and payroll tools. See payroll-admin.mjs.
 const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace')}):null;
-const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace')}):null;
+const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace'),getModel:()=>operatingModel}):null;
 // 10 Dec 2026 (Aman): side menu + one page at a time. #/customers is home.
 const PAGES=['customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];
 function route(){
@@ -54,10 +68,11 @@ $('signout').onclick=async()=>{generation++;selection++;emptyDetail();$('wash-re
 $('refresh').onclick=()=>loadList();$('status').onchange=()=>loadList();$('more').onclick=()=>loadList(true);
 async function loadList(append=false){
   const current=++generation;selection++;emptyDetail();$('refresh').disabled=true;message('Loading applications…');
-  if(!append){cursor=null;$('applications').replaceChildren();}
+  if(!append){cursor=null;$('applications').replaceChildren(spinner());}
+  $('workspace').hidden=false;
   try{
-    const data=await call('listCaptainApplications',{status:$('status').value,...(append&&cursor?{cursor}:{})});if(current!==generation)return;
-    mode=data.paymentMode;$('mode').textContent=(config.emulator?'Local emulator · ':'')+(mode==='live'?'Live booking mode':'Test booking mode');
+    const data=await call('listCaptainApplications',{status:$('status').value,employment:operatingModel==='payroll'?'payroll':'marketplace',...(append&&cursor?{cursor}:{})});if(current!==generation)return;
+    unspin($('applications'));mode=data.paymentMode;$('mode').textContent=(config.emulator?'Local emulator · ':'')+(mode==='live'?'Live booking mode':'Test booking mode');
     $('workspace').hidden=false;cursor=data.nextCursor;$('more').hidden=!cursor;if($('status').value==='underReview'&&!append)badge('captains',data.applications.length,!!data.nextCursor);
     for(const item of data.applications){
       const button=element('button',undefined,'application');button.dataset.id=item.id;button.setAttribute('aria-current','false');
@@ -72,6 +87,7 @@ async function loadList(append=false){
 async function loadDetail(id){
   if(busy)return;const current=++selection;emptyDetail();message('Loading application…');
   for(const button of $('applications').querySelectorAll('button'))button.setAttribute('aria-current',String(button.dataset.id===id));
+  $('detail').replaceChildren(spinner('Opening application…'));
   try{const data=await call('getCaptainApplication',{captainId:id});if(current!==selection)return;selected=data;renderDetail(data);message('');}
   catch(e){if(current===selection)message(e.message||'Application could not be loaded.',true);}
 }
@@ -81,6 +97,9 @@ function check(label,onChange){const row=element('label',undefined,'check'),inpu
 function renderDetail(c){
   const root=$('detail');root.replaceChildren();
   const head=element('div',undefined,'identity-head'),title=element('div');title.append(element('h2',c.name||'Unnamed applicant'),element('p',c.phone,'muted'));head.append(title,element('span',labels[c.status]??c.status,'badge'));root.append(head);
+  // 10 Dec 2026 (Aman): a big, clear status at the top.
+  const stampInfo=c.deactivated?['Deactivated','bad']:c.paused?['Paused','warn']:c.status==='approved'?['✓ Approved','ok']:c.status==='changesRequested'?['Corrections requested','warn']:null;
+  if(stampInfo)root.append(element('div',stampInfo[0],'stamp '+stampInfo[1]));
   const facts=element('div',undefined,'facts');facts.append(fact('Submitted',date(c.submittedAt)),fact('Application mode',c.paymentMode));if(c.training.enabled)facts.append(fact('Training',c.training.required?(c.training.completed?'Current training completed':'Current training incomplete'):'Not required by current configuration'),fact('Quiz',c.training.quizPassed?'Current quiz passed':c.training.required?'Current quiz incomplete':'Not required by current configuration'));else facts.append(fact('Approval process','Admin document review'));root.append(facts);
   if(c.training.required&&(!c.training.completed||!c.training.quizPassed))root.append(element('p','Approval is blocked until the configured training and quiz are completed. Design placeholders cannot complete training.','notice'));
   if(c.status==='notSubmitted')root.append(element('p','The Captain has not submitted an application. They must finish onboarding and agree to the rules before a review can be recorded.','notice'));
@@ -89,12 +108,12 @@ function renderDetail(c){
   for(const p of c.photos){
     const box=element('div',undefined,'photo');box.append(element('h3',p.kind==='aadhaar'?'Aadhaar photo':p.kind==='selfie'?'Captain selfie':'Bank proof'));
     if(!p.available)box.append(element('p','Not uploaded','muted'));
-    else{const button=element('button','View private photo');button.onclick=async()=>{
+    else{const button=element('button','Load photo');button.onclick=async()=>{
       button.disabled=true;button.textContent='Loading…';
       try{const token=await auth.currentUser.getIdToken(),r=await fetch(base+'captainApplicationPhoto?captainId='+encodeURIComponent(c.id)+'&kind='+encodeURIComponent(p.kind),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
         if(!r.ok)throw Error(await r.text());const blob=await r.blob();if(selected!==c)return;const url=URL.createObjectURL(blob);photoURLs.push(url);const image=element('img');image.alt=p.kind==='selfie'?'Submitted Captain selfie':'Submitted '+p.kind+' photo';image.src=url;box.append(image);button.hidden=true;
       }catch(e){message(e.message||'Private photo could not be loaded.',true);button.disabled=false;button.textContent='Retry private photo';}
-    };box.append(button);}grid.append(box);
+    };box.append(button);setTimeout(()=>{if(selected===c)button.click();});}grid.append(box);
   }photos.append(grid);root.append(photos);
   const payout=section('Payout details'),p=c.payout;
   payout.append(fact('Method',p?.method??'Not supplied'));
@@ -132,16 +151,75 @@ function renderDetail(c){
   approve.onclick=()=>decide('approve');
   correct.onclick=()=>{issues.hidden=!issues.hidden;if(!issues.hidden)issueInputs[0].focus();};
   sendFix.onclick=()=>decide('requestChanges');
-  actions.append(approve,correct);form.append(actions,actionStatus);update();root.append(form);
+  actions.append(approve,correct);form.append(actions,actionStatus);update();if(c.status==='underReview')root.append(form);
+  if(c.approved||c.paused||(c.status==='approved'&&!c.deactivated))root.append(accessSection(c));
   const history=section('Review history');if(!c.history.length)history.append(element('p','No recorded reviews.','muted'));
   for(const review of c.history){const entry=element('div',undefined,'history');entry.append(element('strong',review.decision==='approve'?'Approved':'Corrections requested'),element('p',review.reason),element('small',review.reviewer+' · '+date(review.createdAt)));history.append(entry);}root.append(history);
+}
+// 10 Dec 2026 (Aman): after approval, a Captain can be paused, resumed, deactivated for good or deleted.
+function accessSection(c){
+  const box=section('Captain access'),row=element('div',undefined,'actions'),confirmBox=element('div',undefined,'confirm-box');confirmBox.hidden=true;
+  box.append(element('p',c.paused?'Paused: this Captain gets no new jobs until you resume.':'Approved and able to take jobs.','muted'));
+  const act=async(action,done)=>{
+    for(const b of box.querySelectorAll('button'))b.disabled=true;
+    try{const r=await call('setCaptainAccess',{captainId:c.id,action});toast(done+(r.deletionReference?' Finish it under Account deletion.':''));await loadList();await loadDetail(c.id);if(action==='delete')loadDeletionRequests();}
+    catch(e){message(e.message||'Not saved.',true);for(const b of box.querySelectorAll('button'))b.disabled=false;}
+  };
+  const ask=(text,label,action,done)=>{confirmBox.replaceChildren(element('p',text));const yes=element('button',label,'danger'),no=element('button','Cancel');yes.onclick=()=>act(action,done);no.onclick=()=>{confirmBox.hidden=true;};confirmBox.append(yes,no);confirmBox.hidden=false;yes.focus();};
+  const pause=element('button',c.paused?'Resume work':'Pause',c.paused?'approve':'');
+  pause.onclick=()=>c.paused?act('resume',c.name+' can take jobs again.'):act('pause',c.name+' is paused.');
+  const deactivate=element('button','Deactivate permanently','danger-outline');
+  deactivate.onclick=()=>ask('Deactivate '+c.name+' for good? They lose approval, go offline and cannot apply again.','Yes, deactivate','deactivate',c.name+' is deactivated.');
+  const del=element('button','Delete account','danger-outline');
+  del.onclick=()=>ask('Delete '+c.name+'’s Captain account? They are deactivated now, and the data deletion is finished under Account deletion.','Yes, delete','delete',c.name+' is deactivated and a deletion request was created.');
+  row.append(pause,deactivate,del);box.append(row,confirmBox);return box;
+}
+// 10 Dec 2026 (Aman): one master switch on the home page. Marketplace and Payroll have
+// different customers, Captains and tools, so the menu and every list follow the mode.
+let operatingModel='marketplace';
+const MODEL_PAGES={marketplace:['customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['customers','captains','payroll','deletions']};
+function applyModel(m){
+  operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;
+  const allowed=MODEL_PAGES[operatingModel];
+  for(const a of document.querySelectorAll('.nav nav a'))a.hidden=!allowed.includes(a.dataset.page);
+  let label=null,any=false;const finish=()=>{if(label)label.hidden=!any;};
+  for(const e of document.querySelectorAll('.nav nav > *')){if(e.classList.contains('nav-label')){finish();label=e;any=false;}else if(!e.hidden)any=true;}finish();
+  const current=location.hash.replace(/^#\/?/,'');if(current&&!allowed.includes(current))location.hash='#/customers';
+  renderModelSwitch();
+}
+function renderModelSwitch(){
+  const root=$('model-switch');if(!root)return;
+  const payroll=operatingModel==='payroll',seg=element('div',undefined,'mode-toggle');seg.setAttribute('role','group');seg.setAttribute('aria-label','Business mode');
+  const confirmBox=element('div',undefined,'confirm-box');confirmBox.hidden=true;
+  for(const [m,label] of [['marketplace','Marketplace'],['payroll','Payroll']]){
+    const b=element('button',label);b.setAttribute('aria-pressed',String(operatingModel===m));
+    b.onclick=()=>{if(operatingModel===m)return;
+      const changes=m==='payroll'?['Customers: only the customers you add yourself (offline, monthly package).','Captains: only payroll Captains; they get planned jobs, no job offers.','Day planner, payments due and alerts appear in the menu.','Refunds, wash problems, selfie checks and pricing are hidden.']:['Customers: people who signed up in the app.','Captains: marketplace Captains; jobs are offered to nearby Captains.','Customers book and pay in the app.','The payroll planner is hidden. Planned payroll jobs stay as they are.'];
+      const yes=element('button','Switch to '+label,'primary'),no=element('button','Cancel'),list=element('ul');for(const t of changes)list.append(element('li',t));
+      confirmBox.replaceChildren(element('strong','Switch the whole business to '+label+'?'),list,yes,no);confirmBox.hidden=false;
+      no.onclick=()=>{confirmBox.hidden=true;};
+      yes.onclick=async()=>{yes.disabled=true;try{await call('setOperatingModel',{model:m});toast('Switched to '+label+'. Everything now shows '+label+' data.');payrollPortal?.hide();applyModel(m);await loadAll();}catch(e){yes.disabled=false;message(e.message||'Not switched.',true);}};
+    };seg.append(b);
+  }
+  const text=element('div');text.append(element('small','Business mode'),element('strong',payroll?'Payroll: salaried Captains, planned jobs, monthly packages':'Marketplace: customers book in the app, nearby Captains take jobs'));
+  root.replaceChildren(text,seg,confirmBox);root.className='model-card'+(payroll?' payroll':'');
+}
+async function loadAll(){
+  const jobs=[loadList(),customersPortal?.show(),loadDeletionRequests()];
+  if(operatingModel==='payroll')jobs.push(payrollPortal?.show());
+  else jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests(),loadVehiclePricing());
+  await Promise.allSettled(jobs);
 }
 onAuthStateChanged(auth,async user=>{
   generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();
   reportGeneration++;reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('refund-workspace').hidden=true;$('refund-requests').replaceChildren();$('pricing-workspace').hidden=true;$('pricing-editor').replaceChildren();refundGeneration++;pricingGeneration++;
   $('identity-workspace').hidden=true;$('identity-checks').replaceChildren();$('deletion-workspace').hidden=true;$('deletion-requests').replaceChildren();deletionGeneration++;
   payrollPortal?.hide();
-  if(user){route();await loadList();if(!$('workspace').hidden){await customersPortal?.show();await payrollPortal?.show();await loadDeletionRequests();await loadIdentityReviews();await loadWashReports();await loadRefundRequests();await loadVehiclePricing();}}else message('');
+  if(user){
+    route();if($('model-switch'))$('model-switch').replaceChildren(spinner());
+    try{applyModel((await call('getPayrollOverview')).model);}catch(e){message(e.message||'The admin portal could not load.',true);return;}
+    await loadAll();
+  }else message('');
 });
 
 
@@ -150,10 +228,10 @@ $('deletion-refresh').onclick=()=>loadDeletionRequests();
 $('deletion-more').onclick=()=>loadDeletionRequests(true);
 async function loadDeletionRequests(append=false){
   const seq=++deletionGeneration,account=auth.currentUser?.uid;if(!account)return;
-  if(!append){deletionCursor=null;$('deletion-requests').replaceChildren();}
+  if(!append){deletionCursor=null;$('deletion-workspace').hidden=false;$('deletion-requests').replaceChildren(spinner());}
   try{
     const data=await call('listDeletionRequests',{status:$('deletion-status').value,...(append&&deletionCursor?{cursor:deletionCursor}:{})});
-    if(seq!==deletionGeneration||auth.currentUser?.uid!==account)return;
+    if(seq!==deletionGeneration||auth.currentUser?.uid!==account)return;unspin($('deletion-requests'));
     $('deletion-workspace').hidden=false;if($('deletion-status').value==='new'&&!append)badge('deletions',data.requests.length,!!data.nextCursor);deletionCursor=data.nextCursor;$('deletion-more').hidden=!deletionCursor;
     for(const r of data.requests){
       const box=section(r.reference),facts=element('div',undefined,'facts');
@@ -180,6 +258,7 @@ async function loadDeletionRequests(append=false){
 $('identity-refresh').onclick=()=>loadIdentityReviews();
 async function loadIdentityReviews(){
   const account=auth.currentUser?.uid;if(!account)return;
+  $('identity-workspace').hidden=false;$('identity-checks').replaceChildren(spinner());
   try{
     const data=await call('listIdentityReviews');if(auth.currentUser?.uid!==account)return;
     $('identity-workspace').hidden=false;$('identity-checks').replaceChildren();badge('selfies',data.checks.length);
@@ -199,10 +278,10 @@ let reportGeneration=0,reportURLs=[];
 $('wash-reports-refresh').onclick=()=>loadWashReports();
 async function loadWashReports(){
  const seq=++reportGeneration,account=auth.currentUser?.uid;if(!account)return;
- reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('wash-reports').replaceChildren();
+ reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('wash-reports-workspace').hidden=false;$('wash-reports').replaceChildren(spinner());
  try{
   const data=await call('listWashReports');if(seq!==reportGeneration||auth.currentUser?.uid!==account)return;
-  $('wash-reports-workspace').hidden=false;badge('reports',data.reports.length);
+  unspin($('wash-reports'));$('wash-reports-workspace').hidden=false;badge('reports',data.reports.length);
   for(const item of data.reports){
    const box=section(item.reference+' · '+item.kind+' · '+item.paymentMode),status=element('p');status.setAttribute('role','status');
    box.append(element('p',item.note||'No description added.'),element('p','Received '+date(item.createdAt)));
@@ -244,10 +323,10 @@ const money=paise=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR
 $('refund-status').onchange=()=>loadRefundRequests();$('refund-refresh').onclick=()=>loadRefundRequests();$('refund-more').onclick=()=>loadRefundRequests(true);
 async function loadRefundRequests(append=false){
  const seq=++refundGeneration,account=auth.currentUser?.uid;if(!account)return;
- if(!append){refundCursor=null;$('refund-requests').replaceChildren();}
+ if(!append){refundCursor=null;$('refund-workspace').hidden=false;$('refund-requests').replaceChildren(spinner());}
  try{
   const data=await call('listRefundRequests',{status:$('refund-status').value,...(append&&refundCursor?{cursor:refundCursor}:{})});
-  if(seq!==refundGeneration||auth.currentUser?.uid!==account)return;
+  if(seq!==refundGeneration||auth.currentUser?.uid!==account)return;unspin($('refund-requests'));
   $('refund-workspace').hidden=false;if($('refund-status').value==='pending'&&!append)badge('refunds',data.requests.length,!!data.nextCursor);refundCursor=data.nextCursor;$('refund-more').hidden=!refundCursor;
   for(const item of data.requests){
    const box=section((item.bookingRef??item.id)+' · '+item.paymentMode),facts=element('div',undefined,'facts');
@@ -276,6 +355,7 @@ async function loadRefundRequests(append=false){
 $('pricing-refresh').onclick=()=>loadVehiclePricing();
 async function loadVehiclePricing(){
  const seq=++pricingGeneration,account=auth.currentUser?.uid;if(!account)return;
+ $('pricing-workspace').hidden=false;$('pricing-editor').replaceChildren(spinner());
  try{
   const data=await call('getVehiclePricing');if(seq!==pricingGeneration||auth.currentUser?.uid!==account)return;
   $('pricing-workspace').hidden=false;const box=$('pricing-editor');box.replaceChildren();
