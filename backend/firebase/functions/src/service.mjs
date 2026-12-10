@@ -62,6 +62,7 @@ export class WashKrewService {
   setCaptainEmployment(auth,data){return payroll.setCaptainEmployment(this,auth,data);}
   savePayrollCustomer(auth,data){return payroll.savePayrollCustomer(this,auth,data);}
   listPayrollCustomers(auth,data){return payroll.listPayrollCustomers(this,auth,data);}
+  smartPlanPayrollDay(auth,data){return payroll.smartPlanPayrollDay(this,auth,data);}
   listAdminCustomers(auth,data){return listAdminCustomers(this,auth,data);}
   getAdminCustomer(auth,data){return getAdminCustomer(this,auth,data);}
   listPayrollBills(auth,data){return payroll.listPayrollBills(this,auth,data);}

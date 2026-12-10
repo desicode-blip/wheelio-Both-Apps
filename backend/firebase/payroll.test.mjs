@@ -5,7 +5,7 @@ import {before, beforeEach, after, test} from 'node:test';
 import {initializeApp, deleteApp} from './functions/node_modules/firebase-admin/lib/esm/app/index.js';
 import {getFirestore} from './functions/node_modules/firebase-admin/lib/esm/firestore/index.js';
 import {WashKrewService} from './functions/src/service.mjs';
-import {MODEL_FEATURES, captainFeatures, weekday} from './functions/src/payroll.mjs';
+import {MODEL_FEATURES, captainFeatures, weekday, parkingLevel, smartPlan} from './functions/src/payroll.mjs';
 import {readFile} from 'node:fs/promises';
 
 let app, db, service, clock;
@@ -178,4 +178,40 @@ test('a payroll Captain gets the WhatsApp message with a link to the first photo
   assert.match(r.text, /^WashKrew: Before wash photo of your sedan KA01AB1234\. https:\/\/storage\.example\/evidence\/job\/before_0\.jpg/);
   assert.ok((await db.doc(`orders/${job}`).get()).data().whatsappPhotos.before);
   await assert.rejects(service.payrollPhotoLink(captain('capB'), {orderId: job, stage: 'before'}), /not yours/);
+});
+
+test('10 Dec: parking levels are read from free text', () => {
+  assert.deepEqual(['B3-42', 'basement 2', '-1', 'G-12', 'Stilt 4', 'P2-10', 'Visitor'].map(parkingLevel), ['B3', 'B2', 'B1', 'G', 'S', 'P2', '']);
+});
+
+test('10 Dec: smart plan keeps a parking level together and goes deepest first', () => {
+  const j = (id, parking, startHour = 7, societyName = 'PHF') => ({id, parking, startHour, endHour: startHour + 3, societyName, tower: 'T1'});
+  const jobs = [j('a', 'B1-5'), j('b', 'B3-2'), j('c', 'B3-9'), j('d', 'B1-1'), j('e', 'G-3'), j('f', 'B3-4')];
+  const one = smartPlan(jobs, [{id: 'cap'}]).sort((x, y) => x.planSeq - y.planSeq).map(r => r.id);
+  assert.deepEqual(one, ['b', 'f', 'c', 'd', 'a', 'e']);
+  // Two Captains: whole levels go to one Captain each, loads stay close.
+  const two = smartPlan(jobs, [{id: 'A'}, {id: 'B'}]);
+  const level = id => parkingLevel(jobs.find(x => x.id === id).parking);
+  for (const l of ['B3', 'B1', 'G']) assert.equal(new Set(two.filter(r => level(r.id) === l).map(r => r.captainId)).size, 1);
+  const counts = ['A', 'B'].map(c => two.filter(r => r.captainId === c).length);
+  assert.ok(Math.abs(counts[0] - counts[1]) <= 2);
+  // 20 minutes per job, from the window start.
+  assert.deepEqual(smartPlan(jobs, [{id: 'cap'}]).sort((x, y) => x.planSeq - y.planSeq).slice(0, 4).map(r => r.plannedMinute), [420, 440, 460, 480]);
+});
+
+test('10 Dec: smart plan assigns the day in one tap and leaves started jobs alone', async () => {
+  await payrollOn();
+  for (const [i, parking] of ['B3-10', 'B1-4', 'B3-2', 'G-7'].entries())
+    await service.savePayrollCustomer(admin(), customer({name: 'Cust ' + i, phone: '9876500' + String(100 + i), vehicles: [{plate: 'KA01AB12' + (10 + i), vehicleKind: 'sedan', parking}]}));
+  const day = await service.getPayrollDay(admin(), {day: '2026-12-07'});
+  assert.equal(day.jobs.length, 4);
+  const r = await service.smartPlanPayrollDay(admin(), {day: '2026-12-07'});
+  assert.equal(r.planned, 4);
+  const after = (await service.getPayrollDay(admin(), {day: '2026-12-07'})).jobs;
+  assert.ok(after.every(x => x.captainId && x.planSeq));
+  const b3 = after.filter(x => x.level === 'B3');
+  assert.equal(new Set(b3.map(x => x.captainId)).size, 1);
+  const total = (await db.doc('captains/capA').get()).data().activeJobCount + (await db.doc('captains/capB').get()).data().activeJobCount;
+  assert.equal(total, 4);
+  await assert.rejects(service.smartPlanPayrollDay(admin(), {day: '2026-12-07', captainIds: ['nobody']}), /No payroll Captain/);
 });

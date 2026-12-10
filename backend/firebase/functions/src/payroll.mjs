@@ -365,7 +365,8 @@ export async function getPayrollDay(s, auth, data) {
       return {id: d.id, status: o.status, captainId: o.captainId ?? null, customerName: o.customerFirstName, plate: o.plate, vehicleName: o.vehicleName,
         societyName: o.societyName, tower: o.tower, parking: o.parking, washKind: o.washKind, startHour: o.startHour, endHour: o.endHour,
         plannedHour: o.plannedHour ?? null, arrivedAt: millis(o.arrivedAt) || null, finishedAt: millis(o.finishedAt) || null,
-        carriedFrom: o.carriedFrom ?? null, lateAlerted: o.lateAlerted === true};
+        carriedFrom: o.carriedFrom ?? null, lateAlerted: o.lateAlerted === true,
+        level: parkingLevel(o.parking), planSeq: o.planSeq ?? null, plannedMinute: o.plannedMinute ?? null};
     }),
   };
 }
@@ -405,6 +406,119 @@ function applyAssignment(tx, ref, o, captain, previousSnap) {
   } else {
     tx.update(ref, {captainId: null, captain: null, status: 'planned', updatedAt: stamp()});
   }
+}
+
+// ---------- smart plan (10 Dec 2026, Aman) ----------
+// Keeps each Captain's walking short: jobs are grouped by society, then parking level
+// (finish every car in B3 before going up to B2), then tower and parking spot. Whole
+// groups go to one Captain, balancing how many jobs each Captain has. A simple, explainable
+// rule set, not a learned model; admins can still drag anything afterwards.
+
+// "B3-42", "b3 / 42", "Basement 3", "-3" -> "B3"; "G-12", "Ground" -> "G"; "Stilt 4" -> "S"; "P2-10" -> "P2".
+export function parkingLevel(parking) {
+  const t = String(parking ?? '').trim().toLowerCase();
+  if (!t) return '';
+  let m = t.match(/^(?:basement|base|b)\s*-?\s*(\d+)/) || t.match(/^-\s*(\d+)/);
+  if (m) return 'B' + Number(m[1]);
+  if (/^(?:ground|g\b|g\s*-|g\d|gf)/.test(t)) return 'G';
+  if (/^(?:stilt|s\b|s\s*-)/.test(t)) return 'S';
+  m = t.match(/^(?:podium|p|level|l|floor|f)\s*-?\s*(\d+)/);
+  if (m) return 'P' + Number(m[1]);
+  return '';
+}
+// Deepest basement first, then ground/stilt, then podium levels upward.
+const levelRank = l => l.startsWith('B') ? -Number(l.slice(1)) : l === 'G' ? 0 : l === 'S' ? 0.5 : l.startsWith('P') ? Number(l.slice(1)) : 99;
+const spot = p => Number(String(p ?? '').match(/(\d+)\D*$/)?.[1] ?? 0);
+
+export function smartPlan(jobs, captains, {minutesPerJob = 20} = {}) {
+  const groups = new Map();
+  for (const j of jobs) {
+    const level = parkingLevel(j.parking), key = `${j.societyName ?? ''}|${level}`;
+    if (!groups.has(key)) groups.set(key, {key, societyName: j.societyName ?? '', level, jobs: []});
+    groups.get(key).jobs.push(j);
+  }
+  const order = (a, b) => (a.startHour ?? 0) - (b.startHour ?? 0);
+  const list = [...groups.values()].map(g => ({...g, start: Math.min(...g.jobs.map(j => j.startHour ?? 0))}))
+    .sort((a, b) => b.jobs.length - a.jobs.length || a.start - b.start);
+  const load = new Map(captains.map(c => [c.id, c.existing?.length ?? 0]));
+  const societies = new Map(captains.map(c => [c.id, new Set((c.existing ?? []).map(j => j.societyName))]));
+  const plan = new Map(captains.map(c => [c.id, [...(c.existing ?? [])]]));
+  for (const g of list) {
+    if (!captains.length) break;
+    // Fewest jobs wins; a Captain already working in this society gets a 2-job head start.
+    const best = [...captains].sort((a, b) => (load.get(a.id) - (societies.get(a.id).has(g.societyName) ? 2 : 0)) - (load.get(b.id) - (societies.get(b.id).has(g.societyName) ? 2 : 0)))[0];
+    plan.get(best.id).push(...g.jobs); load.set(best.id, load.get(best.id) + g.jobs.length); societies.get(best.id).add(g.societyName);
+  }
+  const out = [];
+  for (const [captainId, mine] of plan) {
+    // Route: by society, then deepest level first, then tower and spot; groups that open earlier go first.
+    const firstStart = new Map();
+    for (const j of mine) { const k = `${j.societyName}|${parkingLevel(j.parking)}`; firstStart.set(k, Math.min(firstStart.get(k) ?? 99, j.startHour ?? 0)); }
+    mine.sort((a, b) => {
+      const ka = `${a.societyName}|${parkingLevel(a.parking)}`, kb = `${b.societyName}|${parkingLevel(b.parking)}`;
+      return firstStart.get(ka) - firstStart.get(kb) || String(a.societyName).localeCompare(String(b.societyName)) ||
+        levelRank(parkingLevel(a.parking)) - levelRank(parkingLevel(b.parking)) || String(a.tower ?? '').localeCompare(String(b.tower ?? '')) ||
+        spot(a.parking) - spot(b.parking) || order(a, b);
+    });
+    let clock = Math.min(...mine.map(j => (j.startHour ?? 6) * 60), 24 * 60);
+    mine.forEach((j, i) => {
+      clock = Math.max(clock, (j.startHour ?? 0) * 60);
+      out.push({id: j.id, captainId, planSeq: i + 1, plannedMinute: clock, plannedHour: Math.min(23, Math.floor(clock / 60)), late: j.endHour != null && clock >= j.endHour * 60});
+      clock += minutesPerJob;
+    });
+  }
+  return out;
+}
+
+export async function smartPlanPayrollDay(s, auth, data) {
+  const reviewer = await requireCaptainReviewer(s, auth);
+  await requirePayrollModel(s);
+  if (!isDay(data?.day)) fail('invalid-argument', 'Choose a date.');
+  const everyone = data.replanAll === true, only = Array.isArray(data.captainIds) ? new Set(data.captainIds.map(id => docId(id, 'Captain'))) : null;
+  const minutesPerJob = Number.isInteger(data.minutesPerJob) && data.minutesPerJob >= 5 && data.minutesPerJob <= 120 ? data.minutesPerJob : 20;
+  const [jobs, captains, leave] = await Promise.all([
+    s.db.collection('orders').where('day', '==', data.day).where('operatingModel', '==', 'payroll').limit(500).get(),
+    s.db.collection('captains').where('employment', '==', 'payroll').limit(100).get(),
+    s.db.collection('payrollLeave').where('day', '==', data.day).limit(100).get(),
+  ]);
+  const off = new Set(leave.docs.map(d => d.data().captainId));
+  const working = captains.docs.filter(c => c.data().approved && !off.has(c.id) && c.data().workStatus !== 'blocked' && (!only || only.has(c.id)));
+  if (!working.length) fail('failed-precondition', 'No payroll Captain is free that day.');
+  const all = jobs.docs.map(d => ({id: d.id, ...d.data()})).filter(o => unstarted(o));
+  const ids = new Set(working.map(c => c.id));
+  const toPlan = all.filter(o => !o.captainId || (everyone && ids.has(o.captainId)));
+  const keep = all.filter(o => o.captainId && !toPlan.includes(o));
+  const result = smartPlan(toPlan, working.map(c => ({id: c.id, existing: keep.filter(o => o.captainId === c.id)})), {minutesPerJob});
+  const byId = new Map(all.map(o => [o.id, o])), caps = new Map(working.map(c => [c.id, c]));
+  // One transaction per Captain keeps each write small; job counts are recomputed from the plan.
+  for (const c of working) {
+    const mine = result.filter(r => r.captainId === c.id);
+    if (!mine.length) continue;
+    await s.db.runTransaction(async tx => {
+      const fresh = await Promise.all(mine.map(r => tx.get(s.db.doc(`orders/${r.id}`))));
+      const capSnap = await tx.get(s.db.doc(`captains/${c.id}`));
+      const prevIds = [...new Set(fresh.map(f => f.data()?.captainId).filter(id => id && id !== c.id))];
+      const prevSnaps = await Promise.all(prevIds.map(id => tx.get(s.db.doc(`captains/${id}`))));
+      let active = capSnap.data()?.activeJobCount ?? 0;
+      const dec = new Map();
+      fresh.forEach((f, i) => {
+        const o = f.data(), r = mine[i];
+        if (!o || !unstarted(o)) return;
+        if (o.captainId !== c.id) {
+          if (o.captainId) dec.set(o.captainId, (dec.get(o.captainId) ?? 0) + 1);
+          active++;
+          tx.update(f.ref, {captainId: c.id, captain: {id: c.id, name: (caps.get(c.id).data().name ?? 'Captain').split(' ')[0], rating: caps.get(c.id).data().rating ?? 0, washes: caps.get(c.id).data().completedWashes ?? 0},
+            status: 'onTheWay', assignedAt: stamp()});
+        }
+        tx.update(f.ref, {planSeq: r.planSeq, plannedMinute: r.plannedMinute, plannedHour: r.plannedHour, plannedBy: 'smart plan · ' + reviewer.email, updatedAt: stamp()});
+      });
+      tx.update(capSnap.ref, {activeJobCount: active, updatedAt: stamp()});
+      for (const p of prevSnaps) if (p.exists) tx.update(p.ref, {activeJobCount: Math.max(0, (p.data().activeJobCount ?? 0) - (dec.get(p.id) ?? 0)), updatedAt: stamp()});
+    });
+  }
+  const summary = working.map(c => ({id: c.id, name: c.data().name ?? 'Captain', jobs: result.filter(r => r.captainId === c.id).length,
+    places: [...new Set(result.filter(r => r.captainId === c.id).map(r => { const o = byId.get(r.id); return [o.societyName, parkingLevel(o.parking)].filter(Boolean).join(' '); }))]}));
+  return {planned: toPlan.length, late: result.filter(r => r.late && toPlan.some(o => o.id === r.id)).length, captains: summary};
 }
 
 // ---------- reassignment, leave and missed jobs ----------

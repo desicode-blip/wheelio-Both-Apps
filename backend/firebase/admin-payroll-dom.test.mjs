@@ -77,3 +77,26 @@ test('payments due opens WhatsApp with the reminder and records a payment', asyn
   assert.deepEqual(calls.find(c => c.name === 'recordPayrollPayment').data, {billId: 'pc1_2026-12', amountPaise: 99900, paidOn: new Date(Date.now() + 19800000).toISOString().slice(0, 10), upiRef: '123456'});
   portal.hide();
 });
+
+test('10 Dec: Smart plan runs for the day, and one Captain can take a whole parking group', async () => {
+  const {call, calls} = fakeServer();
+  const base = call;
+  const wrapped = async (name, data) => name === 'getPayrollDay'
+    ? {day: '2026-12-07', captains: [{id: 'capA', name: 'Anil Rao', onLeave: false}], jobs: [
+        {id: 'j1', status: 'planned', captainId: null, customerName: 'Ravi', plate: 'A1', societyName: 'PHF', parking: 'B3-1', level: 'B3', startHour: 7, endHour: 9, washKind: 'wetOutside'},
+        {id: 'j2', status: 'planned', captainId: null, customerName: 'Asha', plate: 'A2', societyName: 'PHF', parking: 'B3-4', level: 'B3', startHour: 7, endHour: 9, washKind: 'wetOutside'}]}
+    : name === 'smartPlanPayrollDay' ? (calls.push({name, data}), {planned: 2, late: 0, captains: [{id: 'capA', name: 'Anil Rao', jobs: 2, places: ['PHF B3']}]})
+    : base(name, data);
+  const messages = [];
+  portal = initPayroll({call: wrapped, message: t => messages.push(t), root: document.getElementById('payroll-workspace')});
+  await portal.show(); await settle();
+  assert.match(document.querySelector('.group-head').textContent, /PHF · B3.*2 cars/);
+  [...document.querySelectorAll('button')].find(b => b.textContent.includes('Smart plan')).click(); await settle();
+  assert.equal(calls.find(c => c.name === 'smartPlanPayrollDay').data.replanAll, false);
+  assert.match(messages.join(' '), /Smart plan placed 2 job\(s\)\. Anil Rao: PHF B3/);
+  const who = document.querySelector('.planner-tools select');
+  who.value = 'capA'; who.dispatchEvent(new dom.window.Event('change')); await settle();
+  [...document.querySelectorAll('button')].find(b => b.textContent === 'Give to Anil').click(); await settle();
+  assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').map(c => c.data.orderId), ['j1', 'j2']);
+  portal.hide();
+});
