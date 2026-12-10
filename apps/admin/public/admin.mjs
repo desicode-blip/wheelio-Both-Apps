@@ -4,6 +4,7 @@ import {getFunctions,httpsCallable,connectFunctionsEmulator} from 'https://www.g
 import {config} from './config.mjs';
 import {reviewRequirements} from './review-form.mjs';
 import {initPayroll} from './payroll-admin.mjs';
+import {initCustomers} from './customers-admin.mjs';
 const $=id=>document.getElementById(id),app=initializeApp(config.firebase,'washkrew-admin'),auth=getAuth(app),functions=getFunctions(app,'asia-south1');
 if(config.emulator){
   if(!['localhost','127.0.0.1'].includes(location.hostname)||!config.firebase.projectId.startsWith('demo-'))throw Error('Emulator configuration is restricted to local demo projects.');
@@ -14,16 +15,41 @@ const base=config.emulator?'http://127.0.0.1:5001/'+config.firebase.projectId+'/
 const labels={underReview:'Awaiting review',notSubmitted:'Not submitted',changesRequested:'Corrections requested',approved:'Approved'};
 let deletionCursor=null,deletionGeneration=0;
 let generation=0,selection=0,cursor=null,selected=null,mode='test',busy=false,photoURLs=[];
-const call=async(name,data={})=>(await httpsCallable(functions,name,{timeout:30000})(data)).data;
+// 10 Dec 2026: actions that change things need a Google sign-in from the last 30 minutes.
+// Instead of a separate "Verify Google session" button, re-verify automatically when needed.
+const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel']);
+async function reverify(){const u=auth.currentUser;if(!u)return;const provider=new GoogleAuthProvider();provider.setCustomParameters({login_hint:u.email??''});await reauthenticateWithPopup(u,provider);await u.getIdToken(true);}
+async function ensureFresh(){const u=auth.currentUser;if(!u?.getIdTokenResult)return;const t=await u.getIdTokenResult();if(Date.now()-Date.parse(t.authTime)>25*60000)await reverify();}
+const rawCall=async(name,data={})=>(await httpsCallable(functions,name,{timeout:30000})(data)).data;
+const call=async(name,data={})=>{
+  if(!FRESH.has(name))return rawCall(name,data);
+  try{await ensureFresh();}catch{throw Error('Please finish the Google sign-in pop-up to save this.');}
+  try{return await rawCall(name,data);}
+  catch(e){if(!/Verify your Google session/.test(e?.message??''))throw e;await reverify();return rawCall(name,data);}
+};
 const element=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 const date=t=>t?new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(t)+' IST':'—';
 function message(text,error=false){$('message').textContent=text;$('message').className=error?'error':'';$('message').hidden=!text;}
 // 7 Dec 2026 (OP-PAYROLL): operating-model switch and payroll tools. See payroll-admin.mjs.
 const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace')}):null;
+const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace')}):null;
+// 10 Dec 2026 (Aman): side menu + one page at a time. #/customers is home.
+const PAGES=['customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];
+function route(){
+  const page=PAGES.includes(location.hash.replace(/^#\/?/,''))?location.hash.replace(/^#\/?/,''):'customers';
+  for(const p of document.querySelectorAll('.page'))p.hidden=p.dataset.page!==page;
+  for(const a of document.querySelectorAll('.nav nav a'))a.setAttribute('aria-current',a.dataset.page===page?'page':'false');
+  customersPortal?.close?.();menu(false);message('');globalThis.scrollTo?.(0,0);
+}
+function menu(open){$('nav')?.classList.toggle('open',open);if($('scrim'))$('scrim').hidden=!open;$('menu')?.setAttribute('aria-expanded',String(open));}
+function badge(name,n,more=false){const e=document.querySelector(`[data-count="${name}"]`);if(!e)return;e.textContent=n+(more?'+':'');e.hidden=!n;}
+if($('menu')){$('menu').onclick=()=>menu(!$('nav').classList.contains('open'));$('scrim').onclick=()=>menu(false);}
+globalThis.addEventListener?.('hashchange',route);
+if($('quick-search'))$('quick-search').onsubmit=e=>{e.preventDefault();const v=$('quick-phone').value;if(!v.trim())return;if(location.hash!=='#/customers')location.hash='#/customers';customersPortal?.search(v);};
 function clearPhotos(){photoURLs.forEach(u=>URL.revokeObjectURL(u));photoURLs=[];}
-function emptyDetail(){clearPhotos();selected=null;$('detail').replaceChildren(element('div','Select an application to review its submitted details.','empty'));}
-async function login(fresh=false){try{message('');const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});if(fresh&&auth.currentUser)await reauthenticateWithPopup(auth.currentUser,provider);else await signInWithPopup(auth,provider);if(fresh)message('Google session verified.');}catch(e){message(e.message||'Google sign-in did not finish.',true);}}
-$('google').onclick=()=>login();$('reauth').onclick=()=>login(true);
+function emptyDetail(){clearPhotos();selected=null;$('detail').replaceChildren(element('div','Choose an application on the left.','empty'));}
+async function login(fresh=false){try{message('');const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});if(fresh&&auth.currentUser)await reauthenticateWithPopup(auth.currentUser,provider);else await signInWithPopup(auth,provider);}catch(e){message(e.message||'Google sign-in did not finish.',true);}}
+$('google').onclick=()=>login();
 $('signout').onclick=async()=>{generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();await signOut(auth);};
 $('refresh').onclick=()=>loadList();$('status').onchange=()=>loadList();$('more').onclick=()=>loadList(true);
 async function loadList(append=false){
@@ -32,7 +58,7 @@ async function loadList(append=false){
   try{
     const data=await call('listCaptainApplications',{status:$('status').value,...(append&&cursor?{cursor}:{})});if(current!==generation)return;
     mode=data.paymentMode;$('mode').textContent=(config.emulator?'Local emulator · ':'')+(mode==='live'?'Live booking mode':'Test booking mode');
-    $('workspace').hidden=false;cursor=data.nextCursor;$('more').hidden=!cursor;
+    $('workspace').hidden=false;cursor=data.nextCursor;$('more').hidden=!cursor;if($('status').value==='underReview'&&!append)badge('captains',data.applications.length,!!data.nextCursor);
     for(const item of data.applications){
       const button=element('button',undefined,'application');button.dataset.id=item.id;button.setAttribute('aria-current','false');
       button.append(element('span',item.name||'Unnamed applicant'),element('small',item.phone),element('small',labels[item.status]??item.status));
@@ -75,47 +101,47 @@ function renderDetail(c){
   if(p?.method==='upi')payout.append(fact('UPI ID',p.upi));
   else if(p?.method==='bank')payout.append(fact('Account number',p.accountNumber));
   root.append(payout);
-  const form=section('Record your review'),societies=element('div'),societyInputs=[];
-  if(c.coveragePolicy==='captainAreaV1')form.append(element('p',c.serviceArea?('Serving area: '+c.serviceArea.label+' · '+c.serviceArea.radiusKm+' km. All homes and societies inside this radius use Captain coverage and working hours.'):'Serving area not set. Identity approval is allowed, but the Captain must choose a serving area before going online.','muted'));
-  else form.append(element('p','Approve only the societies you have reviewed. Existing work restrictions are not removed by an application approval.','muted'));
-  for(const society of (c.coveragePolicy==='captainAreaV1'?[]:c.societies).filter(s=>c.requestedSocietyIds.includes(s.id))){const ch=check(society.name+(society.area?' · '+society.area:''));ch.input.value=society.id;ch.input.disabled=c.status!=='underReview';societies.append(ch.row);societyInputs.push(ch.input);}
-  if(c.coveragePolicy!=='captainAreaV1'&&!societyInputs.length)societies.append(element('p','No active requested societies.','muted'));form.append(societies);
-  const identity=check('I reviewed the Aadhaar photo and selfie.'),payment=check('I reviewed the payout details.');form.append(identity.row,payment.row);
-  const noteLabel=element('label','Review note (visible to the Captain)'),note=element('textarea');note.id='review-note';noteLabel.htmlFor=note.id;note.maxLength=1000;note.placeholder='Explain your decision or the corrections needed.';form.append(noteLabel,note);
-  const issues=element('fieldset'),legend=element('legend','For corrections, select the items to fix');issues.append(legend);const issueInputs=[];
-  for(const [value,label] of [['aadhaar','Aadhaar photo'],['selfie','Selfie'],['payout','Payout details']]){const ch=check(label);ch.input.value=value;issues.append(ch.row);issueInputs.push(ch.input);}form.append(issues);
-  const actions=element('div',undefined,'actions'),approve=element('button',c.paymentModeConfigured==='live'?'Approve for live bookings':'Approve for test bookings','approve'),correct=element('button','Request corrections');
-  const actionStatus=element('p',undefined,'notice');actionStatus.setAttribute('role','status');actionStatus.setAttribute('aria-live','polite');
-  const values=()=>({note:note.value,identityReviewed:identity.input.checked,payoutReviewed:payment.input.checked,societyIds:societyInputs.filter(i=>i.checked).map(i=>i.value),issues:issueInputs.filter(i=>i.checked).map(i=>i.value)});
+  // 10 Dec 2026 (Aman): one-click Approve. No review note or tick-boxes; approving means you checked
+  // the photos and payout. Corrections: tick what to fix, optionally add a message, send.
+  const form=section('Decision'),societies=element('div'),societyInputs=[];
+  if(c.coveragePolicy==='captainAreaV1')form.append(element('p',c.serviceArea?('Serving area: '+c.serviceArea.label+' · '+c.serviceArea.radiusKm+' km.'):'Serving area not set yet. You can approve; the Captain chooses an area before going online.','muted'));
+  for(const society of (c.coveragePolicy==='captainAreaV1'?[]:c.societies).filter(s=>c.requestedSocietyIds.includes(s.id))){const ch=check(society.name+(society.area?' · '+society.area:''));ch.input.value=society.id;ch.input.checked=true;ch.input.disabled=c.status!=='underReview';societies.append(ch.row);societyInputs.push(ch.input);}
+  if(c.coveragePolicy!=='captainAreaV1'){form.append(element('label','Societies to approve'));if(!societyInputs.length)societies.append(element('p','No active requested societies.','muted'));form.append(societies);}
+  const issues=element('fieldset'),issueInputs=[];issues.hidden=true;issues.append(element('legend','What needs fixing?'));
+  for(const [value,label] of [['aadhaar','Aadhaar photo'],['selfie','Selfie'],['payout','Payout details']]){const ch=check(label);ch.input.value=value;issues.append(ch.row);issueInputs.push(ch.input);}
+  const note=element('textarea');note.id='review-note';note.maxLength=1000;note.placeholder='Message to the Captain (optional)';note.setAttribute('aria-label','Message to the Captain (optional)');issues.append(note);
+  const sendFix=element('button','Send corrections','primary');issues.append(sendFix);form.append(issues);
+  const actions=element('div',undefined,'actions'),approve=element('button','Approve','approve'),correct=element('button','Ask for corrections');
+  const actionStatus=element('p',undefined,'muted');actionStatus.setAttribute('role','status');actionStatus.setAttribute('aria-live','polite');
+  const values=()=>({note:note.value,societyIds:societyInputs.filter(i=>i.checked).map(i=>i.value),issues:issueInputs.filter(i=>i.checked).map(i=>i.value)});
   const update=()=>{
-    approve.disabled=busy||c.status!=='underReview';correct.disabled=busy||c.status!=='underReview';
-    if(!busy){const missing=reviewRequirements('approve',c,values());actionStatus.className='notice';actionStatus.textContent=missing.length?'Before approving: '+missing.join(' '):'Review requirements complete. Choose Approve, then confirm your decision.';}
+    const open=c.status==='underReview';approve.disabled=busy||!open;correct.disabled=busy||!open;sendFix.disabled=busy;
+    if(!busy){const missing=open?reviewRequirements('approve',c,values()):[];actionStatus.className=missing.length?'notice':'muted';actionStatus.textContent=missing.length?'Can’t approve yet: '+missing.join(' '):'';}
   };
-  form.addEventListener('input',update);
-  const confirmation=element('div',undefined,'notice');confirmation.hidden=true;const confirmationText=element('p'),confirmReview=element('button','Confirm review'),cancelReview=element('button','Cancel');confirmation.append(confirmationText,confirmReview,cancelReview);form.append(confirmation);
-  let pendingDecision=null;
-  cancelReview.onclick=()=>{pendingDecision=null;confirmation.hidden=true;};
+  form.addEventListener('input',update);form.addEventListener('change',update);
+  const issueNames={aadhaar:'Aadhaar photo',selfie:'selfie',payout:'payout details'};
   async function decide(decision){
     if(busy)return;
     const missing=reviewRequirements(decision,c,values());if(missing.length){actionStatus.className='error';actionStatus.textContent=missing.join(' ');return;}
-    const societies=societyInputs.filter(i=>i.checked).map(i=>i.value),changes=issueInputs.filter(i=>i.checked).map(i=>i.value);
-    confirmation.hidden=true;pendingDecision=null;busy=true;update();actionStatus.textContent='Saving your review…';message('Saving your review…');
-    try{await call('reviewCaptainApplication',{captainId:c.id,decision,expectedVersion:c.version,reason:note.value.trim(),societyIds:societies,issues:changes,identityReviewed:identity.input.checked,payoutReviewed:payment.input.checked});busy=false;await loadList();await loadDetail(c.id);message(decision==='approve'?(c.coveragePolicy==='captainAreaV1'?'Captain approved. They can work after saving their serving area and going online.':'Captain approved for the selected societies. They can go online in the Captain app.'):'Corrections requested. The Captain can update the marked items and submit again.');}
-    catch(e){busy=false;update();actionStatus.className='error';actionStatus.textContent=e.message||'Review was not saved. Refresh before trying again.';message(actionStatus.textContent,true);}
+    const changes=issueInputs.filter(i=>i.checked).map(i=>i.value);
+    const reason=note.value.trim().length>=5?note.value.trim():decision==='approve'?'Approved by WashKrew.':'Please update your '+changes.map(i=>issueNames[i]).join(', ')+'.';
+    busy=true;update();actionStatus.textContent='Saving…';
+    try{await call('reviewCaptainApplication',{captainId:c.id,decision,expectedVersion:c.version,reason,societyIds:societyInputs.filter(i=>i.checked).map(i=>i.value),issues:changes,identityReviewed:decision==='approve',payoutReviewed:decision==='approve'});busy=false;await loadList();await loadDetail(c.id);message(decision==='approve'?c.name+' is approved.':'Corrections sent to '+c.name+'.');}
+    catch(e){busy=false;update();actionStatus.className='error';actionStatus.textContent=e.message||'Not saved. Refresh and try again.';}
   }
-  function prepare(decision){const missing=reviewRequirements(decision,c,values());if(missing.length){actionStatus.className='error';actionStatus.textContent=missing.join(' ');if(note.value.trim().length<5)note.focus({preventScroll:true});actionStatus.scrollIntoView({block:'nearest'});return;}pendingDecision=decision;confirmationText.textContent=decision==='approve'?c.coveragePolicy==='captainAreaV1'?'Approve '+c.name+' to work within their saved serving area?':'Approve '+c.name+' for '+societyInputs.filter(i=>i.checked).length+' selected societies in '+c.paymentModeConfigured+' mode?':'Send these correction requests to '+c.name+'?';confirmation.hidden=false;confirmReview.focus();}
-  confirmReview.onclick=()=>{if(pendingDecision)decide(pendingDecision);};
-  form.addEventListener('input',()=>{pendingDecision=null;confirmation.hidden=true;});
-  approve.onclick=()=>prepare('approve');correct.onclick=()=>prepare('requestChanges');actions.append(approve,correct);form.append(actions,actionStatus);update();root.append(form);
+  approve.onclick=()=>decide('approve');
+  correct.onclick=()=>{issues.hidden=!issues.hidden;if(!issues.hidden)issueInputs[0].focus();};
+  sendFix.onclick=()=>decide('requestChanges');
+  actions.append(approve,correct);form.append(actions,actionStatus);update();root.append(form);
   const history=section('Review history');if(!c.history.length)history.append(element('p','No recorded reviews.','muted'));
   for(const review of c.history){const entry=element('div',undefined,'history');entry.append(element('strong',review.decision==='approve'?'Approved':'Corrections requested'),element('p',review.reason),element('small',review.reviewer+' · '+date(review.createdAt)));history.append(entry);}root.append(history);
 }
 onAuthStateChanged(auth,async user=>{
-  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signout').hidden=!user;$('signin').hidden=!!user;$('workspace').hidden=true;
+  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();
   reportGeneration++;reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('refund-workspace').hidden=true;$('refund-requests').replaceChildren();$('pricing-workspace').hidden=true;$('pricing-editor').replaceChildren();refundGeneration++;pricingGeneration++;
   $('identity-workspace').hidden=true;$('identity-checks').replaceChildren();$('deletion-workspace').hidden=true;$('deletion-requests').replaceChildren();deletionGeneration++;
   payrollPortal?.hide();
-  if(user){await loadList();if(!$('workspace').hidden){await payrollPortal?.show();await loadDeletionRequests();await loadIdentityReviews();await loadWashReports();await loadRefundRequests();await loadVehiclePricing();}}else message('');
+  if(user){route();await loadList();if(!$('workspace').hidden){await customersPortal?.show();await payrollPortal?.show();await loadDeletionRequests();await loadIdentityReviews();await loadWashReports();await loadRefundRequests();await loadVehiclePricing();}}else message('');
 });
 
 
@@ -128,7 +154,7 @@ async function loadDeletionRequests(append=false){
   try{
     const data=await call('listDeletionRequests',{status:$('deletion-status').value,...(append&&deletionCursor?{cursor:deletionCursor}:{})});
     if(seq!==deletionGeneration||auth.currentUser?.uid!==account)return;
-    $('deletion-workspace').hidden=false;deletionCursor=data.nextCursor;$('deletion-more').hidden=!deletionCursor;
+    $('deletion-workspace').hidden=false;if($('deletion-status').value==='new'&&!append)badge('deletions',data.requests.length,!!data.nextCursor);deletionCursor=data.nextCursor;$('deletion-more').hidden=!deletionCursor;
     for(const r of data.requests){
       const box=section(r.reference),facts=element('div',undefined,'facts');
       facts.append(fact('Name',r.name),fact('Registered mobile',r.phone),fact('App',r.role),fact('Status',r.status),fact('Received',date(r.createdAt)),fact('Complete by',date(r.dueAt)));box.append(facts,element('p',r.email),element('p',r.reason));
@@ -156,7 +182,7 @@ async function loadIdentityReviews(){
   const account=auth.currentUser?.uid;if(!account)return;
   try{
     const data=await call('listIdentityReviews');if(auth.currentUser?.uid!==account)return;
-    $('identity-workspace').hidden=false;$('identity-checks').replaceChildren();
+    $('identity-workspace').hidden=false;$('identity-checks').replaceChildren();badge('selfies',data.checks.length);
     for(const item of data.checks){
       const box=section('Booking '+item.id),view=element('button','View current private selfie'),note=element('textarea'),label=element('label','Verification note');label.append(note);
       const confirmed=check('I verified this is the assigned Captain through a human identity check.');
@@ -176,7 +202,7 @@ async function loadWashReports(){
  reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('wash-reports').replaceChildren();
  try{
   const data=await call('listWashReports');if(seq!==reportGeneration||auth.currentUser?.uid!==account)return;
-  $('wash-reports-workspace').hidden=false;
+  $('wash-reports-workspace').hidden=false;badge('reports',data.reports.length);
   for(const item of data.reports){
    const box=section(item.reference+' · '+item.kind+' · '+item.paymentMode),status=element('p');status.setAttribute('role','status');
    box.append(element('p',item.note||'No description added.'),element('p','Received '+date(item.createdAt)));
@@ -222,7 +248,7 @@ async function loadRefundRequests(append=false){
  try{
   const data=await call('listRefundRequests',{status:$('refund-status').value,...(append&&refundCursor?{cursor:refundCursor}:{})});
   if(seq!==refundGeneration||auth.currentUser?.uid!==account)return;
-  $('refund-workspace').hidden=false;refundCursor=data.nextCursor;$('refund-more').hidden=!refundCursor;
+  $('refund-workspace').hidden=false;if($('refund-status').value==='pending'&&!append)badge('refunds',data.requests.length,!!data.nextCursor);refundCursor=data.nextCursor;$('refund-more').hidden=!refundCursor;
   for(const item of data.requests){
    const box=section((item.bookingRef??item.id)+' · '+item.paymentMode),facts=element('div',undefined,'facts');
    facts.append(fact('Paid booking value',money(item.paidValuePaise)),fact('Gateway fee',item.gatewayFeePaise==null?'Historical entitlement preserved':money(item.gatewayFeePaise)),fact('Eligible coupon',money(item.amountPaise)),fact('Status',item.status),fact('Reason',({customerCancellation:'Customer cancellation',serviceUnavailable:'Service unavailable',washProblemUpheld:'Upheld wash report'})[item.reason]??item.reason),fact('Received',date(item.createdAt)));box.append(facts);
@@ -258,15 +284,13 @@ async function loadVehiclePricing(){
   for(const v of data.vehicleTypes){
    const label=element('label',v.name+' (₹)'),input=element('input');input.type='text';input.inputMode='decimal';input.value=(v.pricePaise/100).toFixed(2);input.setAttribute('aria-label',v.name+' price in rupees');label.append(input);box.append(label);inputs.push({kind:v.kind,input});
   }
-  const label=element('label','Change note'),note=element('textarea');note.maxLength=1000;label.append(note);box.append(label);
-  const confirmed=check('I confirm these customer prices for new bookings.');box.append(confirmed.row);
-  const save=element('button','Save vehicle prices','primary'),status=element('p');status.setAttribute('role','status');let saving=false;
+  const save=element('button','Save prices','primary'),status=element('p');status.setAttribute('role','status');let saving=false;
   save.onclick=async()=>{
    if(saving)return;
    const prices=inputs.map(({kind,input})=>({kind,pricePaise:/^\d{1,5}(\.\d{1,2})?$/.test(input.value.trim())?Math.round(Number(input.value)*100):null}));
-   if(!confirmed.input.checked||note.value.trim().length<5||prices.some(v=>!Number.isInteger(v.pricePaise)||v.pricePaise<100||v.pricePaise>1000000)){status.textContent='Enter prices from ₹1 to ₹10,000, a change note, and confirm them.';return;}
+   if(prices.some(v=>!Number.isInteger(v.pricePaise)||v.pricePaise<100||v.pricePaise>1000000)){status.textContent='Enter prices from ₹1 to ₹10,000.';return;}
    saving=true;save.disabled=true;
-   try{await call('updateVehiclePricing',{expectedVersion:data.version,prices,note:note.value.trim()});await loadVehiclePricing();message('Vehicle prices saved. Existing bookings keep their agreed prices.');}
+   try{await call('updateVehiclePricing',{expectedVersion:data.version,prices});await loadVehiclePricing();message('Vehicle prices saved. Existing bookings keep their agreed prices.');}
    catch(e){status.textContent=e.message;saving=false;save.disabled=false;}
   };box.append(save,status);
  }catch(e){if(auth.currentUser?.uid===account)message(e.message,true);}

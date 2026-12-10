@@ -41,7 +41,7 @@ test('actual admin DOM loads private report media; explicit confirmed decision s
   assert.equal(p.revoked.length,3);assert.deepEqual(names,['listWashReports','reviewWashReport','listWashReports']);
  }finally{p.close();}
 });
-test('private refund and pricing forms require confirmation and submit the displayed version and exact paise',async()=>{
+test('refund form requires confirmation; pricing saves in one click with the displayed version and exact paise',async()=>{
  const requests=[{id:'refund-fixture',version:'2:3',bookingRef:'WH-FIXTURE',paymentMode:'test',status:'pending',reason:'customerCancellation',paidValuePaise:10000,gatewayFeePaise:200,amountPaise:4800,createdAt:1}];
  let reviewed=false;const writes=[];
  const p=await portal(async(name,data)=>{
@@ -54,13 +54,12 @@ test('private refund and pricing forms require confirmation and submit the displ
   const refund=doc.getElementById('refund-requests'),pricing=doc.getElementById('pricing-editor');
   assert.match(refund.textContent,/₹48\.00/);
   const issue=[...refund.querySelectorAll('button')].find(b=>b.textContent==='Issue single-use coupon');
-  issue.click();pricing.querySelector('button').click();await settle();assert.equal(writes.length,0);
+  issue.click();await settle();assert.equal(writes.length,0);
   refund.querySelector('textarea').value='Verified captured payment and refund timing.';
   refund.querySelector('input[type=checkbox]').checked=true;
   issue.click();issue.click();await settle();
   assert.equal(writes.length,1);assert.equal(writes[0].name,'reviewRefundRequest');assert.equal(writes[0].data.expectedVersion,'2:3');assert.equal(writes[0].data.confirm,true);
-  pricing.querySelector('input[type=text]').value='72.35';pricing.querySelector('textarea').value='Approved bike price change.';
-  pricing.querySelector('input[type=checkbox]').checked=true;
+  pricing.querySelector('input[type=text]').value='72.35';assert.equal(pricing.querySelector('textarea'),null);
   pricing.querySelector('button').click();await settle();
   assert.equal(writes.length,2);assert.equal(writes[1].name,'updateVehiclePricing');assert.equal(writes[1].data.expectedVersion,'3:4');assert.equal(writes[1].data.prices[0].pricePaise,7235);
  }finally{p.close();}

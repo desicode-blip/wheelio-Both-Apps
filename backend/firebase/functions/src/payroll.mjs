@@ -102,7 +102,8 @@ async function requirePayrollModel(s) {
 // ---------- the model switch ----------
 export async function setOperatingModel(s, auth, data) {
   const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
-  const model = data.model, note = text(data.note, 5, 500, 'the change note');
+  // 10 Dec 2026 (Aman): no change note needed; the record keeps who switched and when.
+  const model = data.model, note = optionalText(data.note, 500, 'the change note');
   if (!MODELS.includes(model)) fail('invalid-argument', 'Choose Payroll or Marketplace.');
   const ref = s.db.doc('config/operations');
   await s.db.runTransaction(async tx => {

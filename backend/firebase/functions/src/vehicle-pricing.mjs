@@ -9,8 +9,8 @@ export async function getVehiclePricing(s,auth){
  return {version:version(snapshot),currency:'INR',vehicleTypes:(cfg.vehicleTypes??[]).map(v=>({kind:v.kind,name:v.name,pricePaise:v.pricePaise,active:v.active!==false})),platformFeeBps:cfg.platformFeeBps??0};
 }
 export async function updateVehiclePricing(s,auth,data){
- const reviewer=await requireCaptainReviewer(s,auth,{fresh:true}),prices=data.prices,note=typeof data.note==='string'?data.note.trim():'';
- if(!Array.isArray(prices)||prices.length<1||prices.length>20||new Set(prices.map(v=>v?.kind)).size!==prices.length||prices.some(v=>typeof v?.kind!=='string'||!Number.isSafeInteger(v.pricePaise)||v.pricePaise<100||v.pricePaise>1000000)||note.length<5||note.length>1000||typeof data.expectedVersion!=='string')fail('invalid-argument','Enter valid wash prices from ₹1 to ₹10,000 and a change note.');
+ const reviewer=await requireCaptainReviewer(s,auth,{fresh:true}),prices=data.prices,note=(typeof data.note==='string'&&data.note.trim())?data.note.trim():'Prices updated in admin portal';// 10 Dec 2026 (Aman): no change note needed.
+ if(!Array.isArray(prices)||prices.length<1||prices.length>20||new Set(prices.map(v=>v?.kind)).size!==prices.length||prices.some(v=>typeof v?.kind!=='string'||!Number.isSafeInteger(v.pricePaise)||v.pricePaise<100||v.pricePaise>1000000)||note.length>1000||typeof data.expectedVersion!=='string')fail('invalid-argument','Enter valid wash prices from ₹1 to ₹10,000 and a change note.');
  const ref=s.db.doc('config/operations'),audit=s.db.doc('pricingReviews/'+randomUUID());
  await s.db.runTransaction(async tx=>{
   const snapshot=await tx.get(ref),cfg=snapshot.data();

@@ -1,28 +1,69 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>WashKrew · Captain reviews</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="styles.css"><script type="module" src="admin.mjs"></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>WashKrew · Admin</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="styles.css"><script type="module" src="admin.mjs"></script></head>
 <body>
-  <header><a href="/admin/" aria-label="WashKrew Captain reviews"><img src="logo.svg" alt="WashKrew" width="170" height="42"></a><span class="private-label">Private operations</span><span id="email"></span><button id="signout" hidden>Sign out</button></header>
-  <main>
-    <section id="signin" class="card login"><span class="eyebrow">CAPTAIN REVIEWS</span><h1>Your crew starts here.</h1><p>Sign in with your approved Google account to review Captain applications. Documents and decisions are available only to authorized reviewers.</p><button class="primary" id="google">Continue with Google</button></section>
-    <p id="message" role="status" aria-live="polite" hidden></p>
-    <section id="workspace" hidden>
-      <div class="heading"><div><span class="eyebrow">CAPTAIN REVIEWS</span><h1>Review applications</h1></div><div class="tools"><span id="mode" class="badge"></span><button id="reauth">Verify Google session</button><button id="refresh">Refresh</button></div></div>
-      <div class="layout">
-        <aside class="card"><label for="status">Applications</label><select id="status"><option value="underReview">Awaiting review</option><option value="changesRequested">Corrections requested</option><option value="approved">Approved</option><option value="notSubmitted">Not submitted</option><option value="all">All applications</option></select><div id="applications" aria-live="polite"></div><button id="more" hidden>Load more</button></aside>
-        <article id="detail" class="card"><div class="empty"><h2>Select an application</h2><p>Review the submitted photos, training status, payout details and requested societies before making a decision.</p></div></article>
-      </div>
-    </section>
-<section id="payroll-workspace" class="card" hidden></section>
-<section id="identity-workspace" class="card" hidden><h2>Job selfie reviews</h2><p>Manual verification is required when a retained identity reference is no longer available. Review the current selfie and verify the Captain personally before accepting.</p><button id="identity-refresh">Refresh selfie reviews</button><div id="identity-checks"></div></section>
-    <section id="deletion-workspace" class="card" hidden>
-      <h2>Account deletion requests</h2>
-      <p>Contact the registered number to verify ownership. Never request their SMS code. Completing a verified request runs the existing account cleanup; open jobs, pending payments and funded-wallet safeguards still apply.</p>
-      <div class="tools"><label for="deletion-status">Status</label><select id="deletion-status"><option value="new">New</option><option value="acknowledged">Acknowledged</option><option value="verified">Verified</option><option value="processing">Cleanup pending</option><option value="completed">Completed</option><option value="declined">Declined</option><option value="all">All</option></select><button id="deletion-refresh">Refresh requests</button></div>
-      <div id="deletion-requests"></div><button id="deletion-more" hidden>Load more requests</button>
-    </section>
-    <section id="wash-reports-workspace" class="card" hidden><h2>Wash problem reports</h2><p>Review the Customer report, Captain evidence and any response before deciding. Upheld reports return the saved eligible value once; rejected reports approve the wash earnings. No bank transfer is initiated here.</p><button id="wash-reports-refresh">Refresh wash reports</button><div id="wash-reports"></div></section>
-    <section id="refund-workspace" class="card" hidden><h2>Refund requests and coupons</h2><p>Review the paid booking and its saved refund rules. An issued coupon is private and single-use; unused value is forfeited after the Customer confirms it. Cancelled washes do not incur the 3% successful-wash commission.</p><div class="tools"><label for="refund-status">Status</label><select id="refund-status"><option value="pending">Awaiting review</option><option value="ineligible">No eligible value</option><option value="issued">Coupon issued</option><option value="declined">Declined</option><option value="all">All</option></select><button id="refund-refresh">Refresh refund requests</button></div><div id="refund-requests"></div><button id="refund-more" hidden>Load more refund requests</button></section>
-    <section id="pricing-workspace" class="card" hidden><h2>Vehicle wash prices</h2><p>Prices apply to new bookings. Existing checkout and booking snapshots keep their agreed price. Captain earnings on a successful wash deduct the actual Razorpay fee and the saved WashKrew commission.</p><button id="pricing-refresh">Refresh prices</button><div id="pricing-editor"></div></section>
-  </main>
-  <footer>WashKrew operations · Human review required. Photo quality is not identity verification, and payout details are not automatically verified with a bank.</footer>
+  <!-- 10 Dec 2026 (Aman): one app shell. Side menu on the left (a hamburger on small screens),
+       "Customers" search is the home page, every other tool is its own page. -->
+  <section id="signin" class="login-screen">
+    <div class="login card"><img src="logo.svg" alt="WashKrew" width="170" height="42"><h1>WashKrew admin</h1><p>Sign in with your approved Google account.</p><button class="primary" id="google">Continue with Google</button></div>
+  </section>
+  <div id="shell" class="shell" hidden>
+    <aside id="nav" class="nav" aria-label="Main menu">
+      <a class="brand" href="#/customers"><img src="logo.svg" alt="WashKrew" width="140" height="35"></a>
+      <nav>
+        <a href="#/customers" data-page="customers"><span class="ico" aria-hidden="true">⌕</span>Customers</a>
+        <a href="#/captains" data-page="captains"><span class="ico" aria-hidden="true">✦</span>Captains<span class="count" data-count="captains" hidden></span></a>
+        <a href="#/payroll" data-page="payroll"><span class="ico" aria-hidden="true">▦</span>Payroll &amp; planner</a>
+        <span class="nav-label">Requests</span>
+        <a href="#/reports" data-page="reports"><span class="ico" aria-hidden="true">!</span>Wash problems<span class="count" data-count="reports" hidden></span></a>
+        <a href="#/refunds" data-page="refunds"><span class="ico" aria-hidden="true">↺</span>Refunds<span class="count" data-count="refunds" hidden></span></a>
+        <a href="#/selfies" data-page="selfies"><span class="ico" aria-hidden="true">◉</span>Selfie checks<span class="count" data-count="selfies" hidden></span></a>
+        <a href="#/deletions" data-page="deletions"><span class="ico" aria-hidden="true">✕</span>Account deletion<span class="count" data-count="deletions" hidden></span></a>
+        <span class="nav-label">Settings</span>
+        <a href="#/pricing" data-page="pricing"><span class="ico" aria-hidden="true">₹</span>Pricing</a>
+      </nav>
+      <div class="nav-foot"><span id="email"></span><button id="signout">Sign out</button></div>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+    <div class="main">
+      <header class="topbar">
+        <button id="menu" class="icon-button" aria-label="Open menu" aria-controls="nav" aria-expanded="false">☰</button>
+        <form id="quick-search" class="quick-search" role="search"><input id="quick-phone" type="search" inputmode="tel" autocomplete="off" placeholder="Search a customer by phone or name" aria-label="Search a customer by phone or name"></form>
+        <span id="mode" class="badge"></span>
+      </header>
+      <p id="message" role="status" aria-live="polite" hidden></p>
+      <main>
+        <div class="page" data-page="customers"><section id="customers-workspace"></section></div>
+        <div class="page" data-page="captains" hidden>
+          <section id="workspace" hidden>
+            <div class="page-head"><div><h1>Captains</h1><p class="muted">Review new Captain applications.</p></div><div class="tools"><button id="refresh">Refresh</button></div></div>
+            <div class="layout">
+              <aside class="card list-card"><label for="status">Show</label><select id="status"><option value="underReview">Awaiting review</option><option value="changesRequested">Corrections requested</option><option value="approved">Approved</option><option value="notSubmitted">Not submitted</option><option value="all">All applications</option></select><div id="applications" aria-live="polite"></div><button id="more" hidden>Load more</button></aside>
+              <article id="detail" class="card"></article>
+            </div>
+          </section>
+        </div>
+        <div class="page" data-page="payroll" hidden><section id="payroll-workspace" class="card" hidden></section></div>
+        <div class="page" data-page="reports" hidden>
+          <div class="page-head"><div><h1>Wash problems</h1><p class="muted">Customer reports about a wash. Upholding returns the eligible value; rejecting releases the Captain's earnings.</p></div><div class="tools"><button id="wash-reports-refresh">Refresh</button></div></div>
+          <section id="wash-reports-workspace" class="card" hidden><div id="wash-reports"></div></section>
+        </div>
+        <div class="page" data-page="refunds" hidden>
+          <div class="page-head"><div><h1>Refunds</h1><p class="muted">Refund requests and single-use coupons.</p></div><div class="tools"><select id="refund-status" aria-label="Status"><option value="pending">Awaiting review</option><option value="ineligible">No eligible value</option><option value="issued">Coupon issued</option><option value="declined">Declined</option><option value="all">All</option></select><button id="refund-refresh">Refresh</button></div></div>
+          <section id="refund-workspace" class="card" hidden><div id="refund-requests"></div><button id="refund-more" hidden>Load more</button></section>
+        </div>
+        <div class="page" data-page="selfies" hidden>
+          <div class="page-head"><div><h1>Selfie checks</h1><p class="muted">Job selfies that need a person to look at them.</p></div><div class="tools"><button id="identity-refresh">Refresh</button></div></div>
+          <section id="identity-workspace" class="card" hidden><div id="identity-checks"></div></section>
+        </div>
+        <div class="page" data-page="deletions" hidden>
+          <div class="page-head"><div><h1>Account deletion</h1><p class="muted">Call the registered number to confirm it's them. Never ask for their SMS code.</p></div><div class="tools"><select id="deletion-status" aria-label="Status"><option value="new">New</option><option value="acknowledged">Acknowledged</option><option value="verified">Verified</option><option value="processing">Cleanup pending</option><option value="completed">Completed</option><option value="declined">Declined</option><option value="all">All</option></select><button id="deletion-refresh">Refresh</button></div></div>
+          <section id="deletion-workspace" class="card" hidden><div id="deletion-requests"></div><button id="deletion-more" hidden>Load more</button></section>
+        </div>
+        <div class="page" data-page="pricing" hidden>
+          <div class="page-head"><div><h1>Pricing</h1><p class="muted">Wash prices for new bookings. Existing bookings keep their price.</p></div><div class="tools"><button id="pricing-refresh">Refresh</button></div></div>
+          <section id="pricing-workspace" class="card" hidden><div id="pricing-editor"></div></section>
+        </div>
+      </main>
+    </div>
+  </div>
 </body></html>

@@ -65,12 +65,12 @@ export function initPayroll({call, message, root}) {
     const payroll = overview.model === 'payroll';
     const body = h('div', {id: 'payroll-body'});
     put(root, 
-      h('div', {className: 'heading'},
-        h('div', {}, h('span', {className: 'eyebrow'}, 'OPERATIONS'), h('h2', {}, 'Operating model')),
+      h('div', {className: 'page-head'},
+        h('div', {}, h('h1', {}, 'Payroll & planner'), h('p', {className: 'muted'}, 'How jobs reach Captains, the day plan, offline customers and monthly payments.')),
         h('span', {className: 'badge ' + (payroll ? 'payroll' : ''), id: 'model-badge'}, payroll ? 'Payroll Captains' : 'Open marketplace')),
       modelSwitch(),
       payroll ? h('nav', {className: 'tabs', role: 'tablist'},
-        ...[['planner', 'Day planner'], ['customers', 'Customers'], ['payments', 'Payments due'], ['alerts', 'Alerts'], ['settings', 'Settings and Captains']]
+        ...[['planner', 'Day planner'], ['customers', 'Payroll customers'], ['payments', 'Payments due'], ['alerts', 'Alerts'], ['settings', 'Settings and Captains']]
           .map(([id, label]) => h('button', {role: 'tab', 'aria-selected': String(tab === id), id: 'tab-' + id, onclick: () => { tab = id; render(); }}, label,
             id === 'alerts' ? h('span', {className: 'count', id: 'alert-count', hidden: true}) : null))) : null,
       payroll ? body : h('p', {className: 'muted'}, 'Switch to Payroll to plan jobs for salaried Captains, add customers yourself and collect monthly payments by UPI.'));
@@ -85,13 +85,12 @@ export function initPayroll({call, message, root}) {
     const changes = target === 'payroll'
       ? ['Customers are added by admin; the app sign-up stays open but new jobs come from the planner.', 'Customers pay a fixed monthly package to the company UPI ID.', 'Payroll Captains get planned jobs only: no job offers, no per-job earnings, no penalties.', 'Jobs not finished by the end of the workday move to the next day and you are alerted.']
       : ['Customers book and pay in the app again.', 'Jobs are offered to nearby online Captains.', 'Planned payroll jobs that already exist stay as they are.'];
-    const note = h('textarea', {maxlength: 500, placeholder: 'Why are you switching? (for the record)'});
     const box = h('div', {className: 'switch-confirm', hidden: true},
-      h('h3', {}, `Switch to ${target === 'payroll' ? 'Payroll' : 'Marketplace'}?`), h('ul', {}, changes.map(c => h('li', {}, c))), field('Change note', note),
+      h('h3', {}, `Switch to ${target === 'payroll' ? 'Payroll' : 'Marketplace'}?`), h('ul', {}, changes.map(c => h('li', {}, c))),
       h('div', {className: 'actions'},
         h('button', {className: 'primary', onclick: async () => {
-          if (note.value.trim().length < 5) return message('Write a short change note first.', true);
-          await run(() => call('setOperatingModel', {model: target, note: note.value.trim()}), `Switched to ${target === 'payroll' ? 'Payroll' : 'Marketplace'}.`);
+          // 10 Dec 2026 (Aman): no change note; the server records who switched and when.
+          await run(() => call('setOperatingModel', {model: target}), `Switched to ${target === 'payroll' ? 'Payroll' : 'Marketplace'}.`);
           await show();
         }}, 'Confirm switch'),
         h('button', {onclick: () => { box.hidden = true; }}, 'Cancel')));

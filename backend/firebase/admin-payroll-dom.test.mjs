@@ -34,18 +34,16 @@ test('the UPI link and WhatsApp reminder carry the exact amount', () => {
   assert.match(whatsappURL('+91 98765 43210', 'hi'), /^https:\/\/wa\.me\/919876543210\?text=hi$/);
 });
 
-test('marketplace mode shows only the switch, and switching asks for a note', async () => {
+test('marketplace mode shows only the switch, and switching needs no note', async () => {
   const {call, calls} = fakeServer('marketplace');
   const messages = [];
   portal = initPayroll({call, message: (t, e) => messages.push([t, e]), root: document.getElementById('payroll-workspace')});
   await portal.show(); await settle();
   assert.equal(document.querySelector('.tabs'), null);
   document.getElementById('switch-model').click();
+  assert.equal(document.querySelector('.switch-confirm textarea'), null);
   document.querySelector('.switch-confirm .primary').click(); await settle();
-  assert.deepEqual(messages.at(-1), ['Write a short change note first.', true]);
-  document.querySelector('.switch-confirm textarea').value = 'Start Prestige High Fields';
-  document.querySelector('.switch-confirm .primary').click(); await settle();
-  assert.deepEqual(calls.find(c => c.name === 'setOperatingModel').data, {model: 'payroll', note: 'Start Prestige High Fields'});
+  assert.deepEqual(calls.find(c => c.name === 'setOperatingModel').data, {model: 'payroll'});
   portal.hide();
 });
 

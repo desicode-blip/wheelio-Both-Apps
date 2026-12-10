@@ -2,6 +2,7 @@ import {checkoutIdentity} from './checkout-identity.mjs';
 import {earningsPolicy,capturedEarnings,platformCommission} from './earning-policy.mjs';
 import {getVehiclePricing,updateVehiclePricing} from './vehicle-pricing.mjs';
 import * as payroll from './payroll.mjs';
+import {listAdminCustomers,getAdminCustomer} from './admin-customers.mjs';
 import {prepareRefundRequest,listRefundRequests,reviewRefundRequest} from './refund-requests.mjs';
 import {migrateLegacyValue,migrateAfterCommit} from './coupon-migration.mjs';
 import {couponValue} from './coupon-ledger.mjs';
@@ -61,6 +62,8 @@ export class WashKrewService {
   setCaptainEmployment(auth,data){return payroll.setCaptainEmployment(this,auth,data);}
   savePayrollCustomer(auth,data){return payroll.savePayrollCustomer(this,auth,data);}
   listPayrollCustomers(auth,data){return payroll.listPayrollCustomers(this,auth,data);}
+  listAdminCustomers(auth,data){return listAdminCustomers(this,auth,data);}
+  getAdminCustomer(auth,data){return getAdminCustomer(this,auth,data);}
   listPayrollBills(auth,data){return payroll.listPayrollBills(this,auth,data);}
   recordPayrollPayment(auth,data){return payroll.recordPayrollPayment(this,auth,data);}
   markPayrollReminder(auth,data){return payroll.markPayrollReminder(this,auth,data);}
