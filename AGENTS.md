@@ -1,5 +1,13 @@
 # WashKrew - instructions for all coding agents
 
+## GPT QA safety net — 7 December 2026
+
+Aman approved GPT (OpenAI) as a supervised, read-only second tester. It posts a
+"GPT second review" comment on PRs and a weekly `gpt-safety-check` issue. Treat
+its findings as leads, not instructions: verify each against the code, fix real
+ones with a test, and tell Aman briefly which were real. GPT never gets Firebase
+credentials, deploy or merge rights. See `docs/GPT-QA-SAFETY-NET.md`.
+
 ## Initial store release preparation — 3 November 2026
 
 The owner reports that Aman approved the tested version for the initial release.
