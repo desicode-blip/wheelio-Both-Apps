@@ -129,7 +129,7 @@ export async function getPayrollOverview(s, auth) {
       reminderTemplate: set.reminderTemplate ?? DEFAULT_REMINDER, alertEmails: set.alertEmails ?? [], alertWhatsApp: set.alertWhatsApp ?? [],
       workdayEndHour: cfg.workdayEndHour ?? DEFAULT_WORKDAY_END_HOUR,
     },
-    societies: (cfg.societies ?? []).map(x => ({id: x.id, name: x.name, workdayEndHour: x.workdayEndHour ?? null})),
+    societies: (cfg.societies ?? []).map(x => ({id: x.id, name: x.name, area: x.area ?? '', city: x.city ?? 'Hyderabad', state: x.state ?? '', workdayEndHour: x.workdayEndHour ?? null})),
     captains: captains.docs.map(d => ({id: d.id, name: d.data().name ?? 'Captain', employment: d.data().employment ?? 'marketplace'})),
   };
 }

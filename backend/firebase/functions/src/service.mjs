@@ -1,6 +1,8 @@
 import {checkoutIdentity} from './checkout-identity.mjs';
 import {earningsPolicy,capturedEarnings,platformCommission} from './earning-policy.mjs';
 import {getVehiclePricing,updateVehiclePricing} from './vehicle-pricing.mjs';
+import {getAreaPricing,saveAreaPricing,areaPrice} from './area-pricing.mjs';
+import {listCaptainDirectory} from './captain-directory.mjs';
 import * as payroll from './payroll.mjs';
 import {listAdminCustomers,getAdminCustomer} from './admin-customers.mjs';
 import {setCaptainAccess} from './captain-access.mjs';
@@ -56,6 +58,9 @@ export class WashKrewService {
   reviewRefundRequest(auth,data){return reviewRefundRequest(this,auth,data);}
   getVehiclePricing(auth,data){return getVehiclePricing(this,auth,data);}
   updateVehiclePricing(auth,data){return updateVehiclePricing(this,auth,data);}
+  getAreaPricing(auth,data){return getAreaPricing(this,auth,data);}
+  saveAreaPricing(auth,data){return saveAreaPricing(this,auth,data);}
+  listCaptainDirectory(auth,data){return listCaptainDirectory(this,auth,data);}
   // 7 Dec 2026 (OP-PAYROLL): payroll Captain mode. See payroll.mjs and docs/v2/OP-PAYROLL.md.
   setOperatingModel(auth,data){return payroll.setOperatingModel(this,auth,data);}
   getPayrollOverview(auth,data){return payroll.getPayrollOverview(this,auth,data);}
@@ -294,9 +299,14 @@ export class WashKrewService {
       const {type:tierType,tier} = baseType ? washTier(sell,baseType,data) : {type:baseType,tier:{}};
       // 13 Nov: a monthly plan (config.monthlyPlans) pays the whole cycle on this order (visit 1).
       const planned = tierType ? monthlyPlan(sell,tierType,data,new Date(this.now()+19800000).toISOString().slice(0,10)) : null;
-      const type = planned ? {...tierType,pricePaise:planned.pricePaise} : tierType;
-      if(planned&&!test&&!['netGatewayV1',earningsPolicy].includes(config.captainEarningsPolicy)&&tierType.captainPayPaise>Math.floor(planned.pricePaise/planned.plan.totalVisits))fail('failed-precondition','Pricing is not configured.');
       const society = await resolveLocation(this,config,societyId,tx);
+      // 13 Dec 2026 (Aman): a one-time basic wash can be priced by state, city or locality
+      // (config.marketplaceAreaPrices). Apps that show area prices send areaPricing: true;
+      // older apps keep the base price they display, so their checkout never mismatches.
+      const local = tierType && !planned && !Object.keys(tier).length && data.areaPricing === true && society
+        ? areaPrice(config.marketplaceAreaPrices, society, tierType.kind, tierType.pricePaise) : null;
+      const type = planned ? {...tierType,pricePaise:planned.pricePaise} : local?.rule ? {...tierType,pricePaise:local.pricePaise} : tierType;
+      if(planned&&!test&&!['netGatewayV1',earningsPolicy].includes(config.captainEarningsPolicy)&&tierType.captainPayPaise>Math.floor(planned.pricePaise/planned.plan.totalVisits))fail('failed-precondition','Pricing is not configured.');
       if(areaPolicy(config)&&(!validPosition(society?.location)||!validPosition(data.vehiclePosition)||metresBetween(data.vehiclePosition,society.location)>250))fail('failed-precondition','Confirm the parking location on the map again.');
       if (!type || !society) fail('failed-precondition', 'This vehicle or society is not currently available.');
       if (!Number.isSafeInteger(type.pricePaise) || type.pricePaise < 100 ||

@@ -34,13 +34,16 @@
       <main>
         <div class="page" data-page="customers"><section id="model-switch" class="model-card"></section><section id="customers-workspace"></section></div>
         <div class="page" data-page="captains" hidden>
+          <!-- 13 Dec 2026 (Aman): one searchable Captains table (GPT's layout), following the master switch. -->
           <section id="workspace" hidden>
-            <div class="page-head"><div><h1>Captains</h1><p class="muted">Review applications, and pause or deactivate Captains.</p></div><div class="tools"><button id="refresh">Refresh</button></div></div>
-            <div class="layout">
-              <aside class="card list-card"><label for="status">Show</label><select id="status"><option value="underReview">Awaiting review</option><option value="changesRequested">Corrections requested</option><option value="approved">Approved</option><option value="notSubmitted">Not submitted</option><option value="deactivated">Deactivated</option><option value="all">All</option></select><div id="applications" aria-live="polite"></div><button id="more" hidden>Load more</button></aside>
-              <article id="detail" class="card"></article>
-            </div>
+            <div class="page-head"><div><p class="eyebrow" id="captains-eyebrow">People &amp; coverage</p><h1>Captains</h1><p class="muted" id="captains-sub">Search, review and manage your Captains.</p></div><div class="tools"><button id="refresh">↻ Refresh</button></div></div>
+            <div id="captains-directory"></div>
           </section>
+          <div class="scrim" id="captain-scrim" hidden></div>
+          <aside id="captain-drawer" class="drawer wide" aria-label="Manage Captain" hidden>
+            <div class="drawer-head"><strong>Manage Captain</strong><button id="captain-drawer-close" aria-label="Close">✕ Close</button></div>
+            <article id="detail"></article>
+          </aside>
         </div>
         <div class="page" data-page="payroll" hidden><section id="payroll-workspace" class="card" hidden></section></div>
         <div class="page" data-page="reports" hidden>
@@ -60,8 +63,10 @@
           <section id="deletion-workspace" class="card" hidden><div id="deletion-requests"></div><button id="deletion-more" hidden>Load more</button></section>
         </div>
         <div class="page" data-page="pricing" hidden>
-          <div class="page-head"><div><h1>Pricing</h1><p class="muted">Wash prices for new bookings. Existing bookings keep their price.</p></div><div class="tools"><button id="pricing-refresh">Refresh</button></div></div>
-          <section id="pricing-workspace" class="card" hidden><div id="pricing-editor"></div></section>
+          <div class="page-head"><div><p class="eyebrow" id="pricing-eyebrow">Marketplace</p><h1>Pricing</h1><p class="muted" id="pricing-sub">Wash prices for new bookings. Existing bookings keep their price.</p></div><div class="tools"><button id="pricing-refresh">↻ Refresh</button></div></div>
+          <section id="pricing-workspace" class="card" hidden><h2>Base price per wash</h2><div id="pricing-editor"></div></section>
+          <!-- 13 Dec 2026 (Aman): prices by state, city and locality, separately for Marketplace and Payroll. -->
+          <section id="area-pricing" class="stack"></section>
         </div>
       </main>
     </div>

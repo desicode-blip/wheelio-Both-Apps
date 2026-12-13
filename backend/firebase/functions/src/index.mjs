@@ -96,6 +96,9 @@ export const prepareMyCoupons = callable('prepareMyCoupons');
 export const previewRefundCoupon = callable('previewCoupon');
 export const getVehiclePricing = callable('getVehiclePricing');
 export const updateVehiclePricing = callable('updateVehiclePricing');
+export const getAreaPricing = callable('getAreaPricing');
+export const saveAreaPricing = callable('saveAreaPricing');
+export const listCaptainDirectory = callable('listCaptainDirectory');
 // 7 Dec 2026 (OP-PAYROLL): payroll Captain mode, admin portal and Captain app.
 export const setOperatingModel = callable('setOperatingModel');
 export const getPayrollOverview = callable('getPayrollOverview');

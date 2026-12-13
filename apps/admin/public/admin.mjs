@@ -5,6 +5,8 @@ import {config} from './config.mjs';
 import {reviewRequirements} from './review-form.mjs';
 import {initPayroll} from './payroll-admin.mjs';
 import {initCustomers} from './customers-admin.mjs';
+import {initCaptains} from './captains-admin.mjs';
+import {initAreaPricing} from './area-pricing-admin.mjs';
 const $=id=>document.getElementById(id),app=initializeApp(config.firebase,'washkrew-admin'),auth=getAuth(app),functions=getFunctions(app,'asia-south1');
 if(config.emulator){
   if(!['localhost','127.0.0.1'].includes(location.hostname)||!config.firebase.projectId.startsWith('demo-'))throw Error('Emulator configuration is restricted to local demo projects.');
@@ -17,7 +19,7 @@ let deletionCursor=null,deletionGeneration=0;
 let generation=0,selection=0,cursor=null,selected=null,mode='test',busy=false,photoURLs=[];
 // 10 Dec 2026: actions that change things need a Google sign-in from the last 30 minutes.
 // Instead of a separate "Verify Google session" button, re-verify automatically when needed.
-const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel']);
+const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel','saveAreaPricing','setCaptainAccess','setCaptainEmployment']);
 async function reverify(){const u=auth.currentUser;if(!u)return;const provider=new GoogleAuthProvider();provider.setCustomParameters({login_hint:u.email??''});await reauthenticateWithPopup(u,provider);await u.getIdToken(true);}
 async function ensureFresh(){const u=auth.currentUser;if(!u?.getIdTokenResult)return;const t=await u.getIdTokenResult();if(Date.now()-Date.parse(t.authTime)>25*60000)await reverify();}
 let pendingCalls=0;
@@ -46,6 +48,9 @@ const spinner=(text='Loading…')=>{const e=element('div',undefined,'loader');e.
 const unspin=el=>el.querySelector(':scope > .loader')?.remove();
 // 7 Dec 2026 (OP-PAYROLL): operating-model switch and payroll tools. See payroll-admin.mjs.
 const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace')}):null;
+// 13 Dec 2026 (Aman): Captains table and prices by area. Both follow the master switch.
+const captainsPortal=typeof initCaptains==='function'&&$('captains-directory')?initCaptains({call:(n,d)=>call(n,d),message,root:$('captains-directory'),getModel:()=>operatingModel,onManage:c=>openCaptain(c.id)}):null;
+const areaPricing=typeof initAreaPricing==='function'&&$('area-pricing')?initAreaPricing({call:(n,d)=>call(n,d),message,toast,root:$('area-pricing'),getModel:()=>operatingModel,onSaved:()=>{if(operatingModel!=='payroll')loadVehiclePricing();}}):null;
 const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace'),getModel:()=>operatingModel}):null;
 // 10 Dec 2026 (Aman): side menu + one page at a time. #/customers is home.
 const PAGES=['customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];
@@ -53,7 +58,7 @@ function route(){
   const page=PAGES.includes(location.hash.replace(/^#\/?/,''))?location.hash.replace(/^#\/?/,''):'customers';
   for(const p of document.querySelectorAll('.page'))p.hidden=p.dataset.page!==page;
   for(const a of document.querySelectorAll('.nav nav a'))a.setAttribute('aria-current',a.dataset.page===page?'page':'false');
-  customersPortal?.close?.();menu(false);message('');globalThis.scrollTo?.(0,0);
+  customersPortal?.close?.();closeCaptain();menu(false);message('');globalThis.scrollTo?.(0,0);
 }
 function menu(open){$('nav')?.classList.toggle('open',open);if($('scrim'))$('scrim').hidden=!open;$('menu')?.setAttribute('aria-expanded',String(open));}
 function badge(name,n,more=false){const e=document.querySelector(`[data-count="${name}"]`);if(!e)return;e.textContent=n+(more?'+':'');e.hidden=!n;}
@@ -61,32 +66,28 @@ if($('menu')){$('menu').onclick=()=>menu(!$('nav').classList.contains('open'));$
 globalThis.addEventListener?.('hashchange',route);
 if($('quick-search'))$('quick-search').onsubmit=e=>{e.preventDefault();const v=$('quick-phone').value;if(!v.trim())return;if(location.hash!=='#/customers')location.hash='#/customers';customersPortal?.search(v);};
 function clearPhotos(){photoURLs.forEach(u=>URL.revokeObjectURL(u));photoURLs=[];}
-function emptyDetail(){clearPhotos();selected=null;$('detail').replaceChildren(element('div','Choose an application on the left.','empty'));}
+function emptyDetail(){clearPhotos();selected=null;$('detail').replaceChildren();}
 async function login(fresh=false){try{message('');const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});if(fresh&&auth.currentUser)await reauthenticateWithPopup(auth.currentUser,provider);else await signInWithPopup(auth,provider);}catch(e){message(e.message||'Google sign-in did not finish.',true);}}
 $('google').onclick=()=>login();
 $('signout').onclick=async()=>{generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();await signOut(auth);};
-$('refresh').onclick=()=>loadList();$('status').onchange=()=>loadList();$('more').onclick=()=>loadList(true);
-async function loadList(append=false){
-  const current=++generation;selection++;emptyDetail();$('refresh').disabled=true;message('Loading applications…');
-  if(!append){cursor=null;$('applications').replaceChildren(spinner());}
-  $('workspace').hidden=false;
+$('refresh').onclick=()=>loadList();
+function openCaptain(id){$('captain-drawer').hidden=false;$('captain-scrim').hidden=false;loadDetail(id);}
+function closeCaptain(){if(busy)return;if($('captain-drawer'))$('captain-drawer').hidden=true;if($('captain-scrim'))$('captain-scrim').hidden=true;}
+if($('captain-drawer-close')){$('captain-drawer-close').onclick=()=>{closeCaptain();emptyDetail();};$('captain-scrim').onclick=()=>{closeCaptain();emptyDetail();};}
+globalThis.addEventListener?.('keydown',e=>{if(e.key==='Escape'&&!$('captain-drawer')?.hidden){closeCaptain();emptyDetail();}});
+async function loadList(){
+  const current=++generation;$('refresh').disabled=true;$('workspace').hidden=false;
+  const payroll=operatingModel==='payroll';
+  $('captains-eyebrow').textContent=payroll?'Payroll team':'People & coverage';
+  $('captains-sub').textContent=payroll?'Your salaried Captains, their societies and today’s planned jobs.':'Search, review and support the Captains who take app bookings.';
   try{
-    const data=await call('listCaptainApplications',{status:$('status').value,employment:operatingModel==='payroll'?'payroll':'marketplace',...(append&&cursor?{cursor}:{})});if(current!==generation)return;
-    unspin($('applications'));mode=data.paymentMode;$('mode').textContent=(config.emulator?'Local emulator · ':'')+(mode==='live'?'Live booking mode':'Test booking mode');
-    $('workspace').hidden=false;cursor=data.nextCursor;$('more').hidden=!cursor;if($('status').value==='underReview'&&!append)badge('captains',data.applications.length,!!data.nextCursor);
-    for(const item of data.applications){
-      const button=element('button',undefined,'application');button.dataset.id=item.id;button.setAttribute('aria-current','false');
-      button.append(element('span',item.name||'Unnamed applicant'),element('small',item.phone),element('small',labels[item.status]??item.status));
-      button.onclick=()=>loadDetail(item.id);$('applications').append(button);
-    }
-    if(!$('applications').children.length)$('applications').append(element('p','No applications in this status.','muted'));
-    message('');
-  }catch(e){if(current===generation){$('workspace').hidden=true;message(e.message||'Applications could not be loaded.',true);}}
-  finally{if(current===generation)$('refresh').disabled=false;}
+    const data=await captainsPortal.load();if(current!==generation||!data)return;
+    mode=data.paymentMode;$('mode').textContent=(config.emulator?'Local emulator · ':'')+(mode==='live'?'Live booking mode':'Test booking mode');
+    badge('captains',data.captains.filter(c=>c.status==='underReview'&&c.employment===(payroll?'payroll':'marketplace')).length);
+  }finally{if(current===generation)$('refresh').disabled=false;}
 }
 async function loadDetail(id){
   if(busy)return;const current=++selection;emptyDetail();message('Loading application…');
-  for(const button of $('applications').querySelectorAll('button'))button.setAttribute('aria-current',String(button.dataset.id===id));
   $('detail').replaceChildren(spinner('Opening application…'));
   try{const data=await call('getCaptainApplication',{captainId:id});if(current!==selection)return;selected=data;renderDetail(data);message('');}
   catch(e){if(current===selection)message(e.message||'Application could not be loaded.',true);}
@@ -172,12 +173,26 @@ function accessSection(c){
   deactivate.onclick=()=>ask('Deactivate '+c.name+' for good? They lose approval, go offline and cannot apply again.','Yes, deactivate','deactivate',c.name+' is deactivated.');
   const del=element('button','Delete account','danger-outline');
   del.onclick=()=>ask('Delete '+c.name+'’s Captain account? They are deactivated now, and the data deletion is finished under Account deletion.','Yes, delete','delete',c.name+' is deactivated and a deletion request was created.');
-  row.append(pause,deactivate,del);box.append(row,confirmBox);return box;
+  row.append(pause,deactivate,del);box.append(row,confirmBox);
+  // 13 Dec 2026 (Aman): move an approved Captain between Marketplace and Payroll from here.
+  if(!c.deactivated){
+    const emp=element('div',undefined,'mode-toggle small-toggle');emp.setAttribute('role','group');emp.setAttribute('aria-label','Employment');
+    for(const [value,label] of [['marketplace','Marketplace'],['payroll','Payroll']]){
+      const b=element('button',label);b.setAttribute('aria-pressed',String((c.employment??'marketplace')===value));
+      b.onclick=async()=>{if((c.employment??'marketplace')===value)return;for(const x of emp.querySelectorAll('button'))x.disabled=true;
+        try{await call('setCaptainEmployment',{captainId:c.id,employment:value});toast(c.name+' is now a '+label+' Captain.');await loadList();await loadDetail(c.id);}
+        catch(e){message(e.message||'Not saved.',true);for(const x of emp.querySelectorAll('button'))x.disabled=false;}};
+      emp.append(b);
+    }
+    const empBox=element('div',undefined,'employment-row');empBox.append(element('strong','Employment'),emp,element('small',(c.employment==='payroll')?'Salaried: gets planned jobs from the day planner, no job offers.':'Takes app bookings offered nearby.','muted'));
+    box.append(empBox);
+  }
+  return box;
 }
 // 10 Dec 2026 (Aman): one master switch on the home page. Marketplace and Payroll have
 // different customers, Captains and tools, so the menu and every list follow the mode.
 let operatingModel='marketplace';
-const MODEL_PAGES={marketplace:['customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['customers','captains','payroll','deletions']};
+const MODEL_PAGES={marketplace:['customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['customers','captains','payroll','deletions','pricing']};
 function applyModel(m){
   operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;
   const allowed=MODEL_PAGES[operatingModel];
@@ -205,13 +220,13 @@ function renderModelSwitch(){
   root.replaceChildren(text,seg,confirmBox);root.className='model-card'+(payroll?' payroll':'');
 }
 async function loadAll(){
-  const jobs=[loadList(),customersPortal?.show(),loadDeletionRequests()];
+  const jobs=[loadList(),customersPortal?.show(),loadDeletionRequests(),loadPricingPage()];
   if(operatingModel==='payroll')jobs.push(payrollPortal?.show());
-  else jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests(),loadVehiclePricing());
+  else jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests());
   await Promise.allSettled(jobs);
 }
 onAuthStateChanged(auth,async user=>{
-  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();
+  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();captainsPortal?.reset();if($('captain-drawer')){$('captain-drawer').hidden=true;$('captain-scrim').hidden=true;}if($('area-pricing'))$('area-pricing').replaceChildren();
   reportGeneration++;reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('refund-workspace').hidden=true;$('refund-requests').replaceChildren();$('pricing-workspace').hidden=true;$('pricing-editor').replaceChildren();refundGeneration++;pricingGeneration++;
   $('identity-workspace').hidden=true;$('identity-checks').replaceChildren();$('deletion-workspace').hidden=true;$('deletion-requests').replaceChildren();deletionGeneration++;
   payrollPortal?.hide();
@@ -352,7 +367,16 @@ async function loadRefundRequests(append=false){
   if(!append&&!data.requests.length)$('refund-requests').append(element('p','No refund requests in this status.','muted'));
  }catch(e){if(auth.currentUser?.uid===account)message(e.message,true);}
 }
-$('pricing-refresh').onclick=()=>loadVehiclePricing();
+$('pricing-refresh').onclick=()=>loadPricingPage();
+// 13 Dec 2026 (Aman): Pricing follows the master switch. Marketplace: base price per wash plus
+// prices by area. Payroll: default monthly package plus prices by area.
+async function loadPricingPage(){
+ const payroll=operatingModel==='payroll';
+ $('pricing-eyebrow').textContent=payroll?'Payroll':'Marketplace';
+ $('pricing-sub').textContent=payroll?'Monthly package prices for payroll customers, by state, city or locality.':'Wash prices in the Customer app, by state, city or locality. Existing bookings keep their price.';
+ $('pricing-workspace').hidden=payroll;
+ await Promise.allSettled([payroll?null:loadVehiclePricing(),areaPricing?.load()]);
+}
 async function loadVehiclePricing(){
  const seq=++pricingGeneration,account=auth.currentUser?.uid;if(!account)return;
  $('pricing-workspace').hidden=false;$('pricing-editor').replaceChildren(spinner());
@@ -370,7 +394,7 @@ async function loadVehiclePricing(){
    const prices=inputs.map(({kind,input})=>({kind,pricePaise:/^\d{1,5}(\.\d{1,2})?$/.test(input.value.trim())?Math.round(Number(input.value)*100):null}));
    if(prices.some(v=>!Number.isInteger(v.pricePaise)||v.pricePaise<100||v.pricePaise>1000000)){status.textContent='Enter prices from ₹1 to ₹10,000.';return;}
    saving=true;save.disabled=true;
-   try{await call('updateVehiclePricing',{expectedVersion:data.version,prices});await loadVehiclePricing();message('Vehicle prices saved. Existing bookings keep their agreed prices.');}
+   try{await call('updateVehiclePricing',{expectedVersion:data.version,prices});await loadVehiclePricing();areaPricing?.load();message('Vehicle prices saved. Existing bookings keep their agreed prices.');}
    catch(e){status.textContent=e.message;saving=false;save.disabled=false;}
   };box.append(save,status);
  }catch(e){if(auth.currentUser?.uid===account)message(e.message,true);}
