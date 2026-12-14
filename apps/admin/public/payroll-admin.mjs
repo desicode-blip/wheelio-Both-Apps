@@ -6,6 +6,8 @@
 
 import {resolveAreaPrice} from './area-pricing-admin.mjs';
 import {placeField} from './place-field.mjs';
+import {openModal, closeModal} from './modal.mjs';
+import {star, checkForm, markServerError} from './form-check.mjs';
 
 const WEEKDAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
 const rupees = paise => '₹' + (paise / 100).toLocaleString('en-IN', {maximumFractionDigits: 2});
@@ -30,6 +32,38 @@ function h(tag, attrs = {}, ...children) {
 }
 // replaceChildren would print null/false as text, so leave them out.
 const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+// Vehicle types: the Customer app's four, plus Scooter and a typed "Others" (14 Dec 2026, Aman).
+export const VEHICLE_KINDS = [['hatchback', 'Hatchback'], ['sedan', 'Sedan or compact SUV'], ['suv', 'SUV or MUV'], ['bike', 'Bike'], ['scooter', 'Scooter'], ['other', 'Others (type it)']];
+// The Customer app's parking floors (booking.dart, "Where is it parked?").
+export const FLOORS = ['B3', 'B2', 'B1', 'Ground', 'Open'];
+export const STATUS_NAMES = {active: 'Active', paused: 'Paused', stopped: 'Stopped'};
+export const statusClass = st => ({active: 's-good', paused: 's-wait', stopped: 's-off'})[st] ?? 's-info';
+// The app's monthly plan levels (monthly-plan.mjs): price = base + per day x days, + level and inside per day.
+const LEVELS = [['basic', 'Basic', 0], ['premium', 'Premium', 1], ['extraPremium', 'Extra premium', 2]];
+const DEFAULT_TARIFF = {car: {base: 199, perDay: 106, levelPerDay: 72, interiorPerDay: 80}, bike: {base: 99, perDay: 66, levelPerDay: 40, interiorPerDay: 0}};
+const isTwoWheeler = k => k === 'bike' || k === 'scooter';
+/** Every package for these vehicles and days, with its monthly price in paise (pure, tested). */
+export function packageOptions({vehicles, frequency, pricing, place}) {
+  const list = vehicles?.length ? vehicles : [{vehicleKind: 'hatchback', kindChoice: 'hatchback'}];
+  const kindOf = x => x.kindChoice === 'other' ? 'other' : (x.vehicleKind === 'car' ? 'sedan' : x.vehicleKind);
+  const out = [];
+  const area = list.map(x => { const k = kindOf(x), key = k === 'scooter' ? 'bike' : k; return pricing ? resolveAreaPrice(pricing.rules, place, key, pricing.vehicleTypes?.find(t => t.kind === key)?.basePaise) : {pricePaise: null}; });
+  if (area.every(x => Number.isInteger(x.pricePaise))) {
+    const rule = area.find(x => x.rule)?.rule;
+    out.push({id: 'payroll', name: 'Payroll price', detail: rule ? `From Pricing (${rule.locality || rule.city || rule.state})` : 'From Pricing (default)', pricePaise: area.reduce((a, x) => a + x.pricePaise, 0)});
+  }
+  const tariff = pricing?.planTariff ?? DEFAULT_TARIFF, days = Math.max(1, frequency || 0);
+  const hasCar = list.some(x => !isTwoWheeler(kindOf(x)));
+  for (const inside of hasCar ? [false, true] : [false]) for (const [level, label, step] of LEVELS) {
+    const total = list.reduce((sum, x) => {
+      const t = isTwoWheeler(kindOf(x)) ? tariff.bike : tariff.car;
+      return sum + Math.round((t.base + t.perDay * days + t.levelPerDay * days * step + (inside && !isTwoWheeler(kindOf(x)) ? t.interiorPerDay * days : 0)) * 100);
+    }, 0);
+    out.push({id: `${level}-${inside ? 'in' : 'out'}`, name: `${label}${inside ? ', outside + inside' : ', outside'}`, detail: `App monthly plan, ${days} day${days === 1 ? '' : 's'} a week`, pricePaise: total, washKind: inside ? 'wetOutsideDryInside' : 'wetOutside'});
+  }
+  out.push({id: 'custom', name: 'Custom price', detail: 'Type any monthly price', pricePaise: null});
+  return out;
+}
 const WASH_NAMES = {wetOutside: 'Wet wash outside', dryOutside: 'Dry wash (dusting)', wetOutsideDryInside: 'Wet outside + dry inside'};
 const field = (label, input, hint) => h('label', {className: 'field'}, label, input, hint ? h('small', {}, hint) : null);
 
@@ -44,8 +78,8 @@ export function reminderText(template, {name, month, amountPaise, upiId, link}) 
 }
 export const whatsappURL = (phone, text) => `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 
-export function initPayroll({call, message, root}) {
-  let overview = null, tab = 'planner', alertTimer = null, generation = 0, pendingForm = false;
+export function initPayroll({call, message, root, onCustomerSaved}) {
+  let overview = null, tab = 'planner', alertTimer = null, generation = 0;
   const run = async (work, success) => {
     try { const r = await work(); if (success) message(success); return r; }
     catch (e) { message(e.message || 'This action could not be completed.', true); throw e; }
@@ -70,7 +104,8 @@ export function initPayroll({call, message, root}) {
     put(root, 
       h('div', {className: 'page-head'},
         h('div', {}, h('h1', {}, 'Payroll & planner'), h('p', {className: 'muted'}, 'How jobs reach Captains, the day plan, offline customers and monthly payments.')),
-        h('span', {className: 'badge ' + (payroll ? 'payroll' : ''), id: 'model-badge'}, payroll ? 'Payroll Captains' : 'Open marketplace')),
+        // 14 Dec 2026 (Aman read "Payroll Captains" as "this customer was added as a Captain"): it is the business mode.
+        h('span', {className: 'badge ' + (payroll ? 'payroll' : ''), id: 'model-badge', title: 'Business mode, switched on Home'}, payroll ? 'Business mode: Payroll' : 'Business mode: Marketplace')),
       payroll ? h('nav', {className: 'tabs', role: 'tablist'},
         ...[['planner', 'Day planner'], ['customers', 'Payroll customers'], ['payments', 'Payments due'], ['alerts', 'Alerts'], ['settings', 'Settings and Captains']]
           .map(([id, label]) => h('button', {role: 'tab', 'aria-selected': String(tab === id), id: 'tab-' + id, onclick: () => { tab = id; render(); }}, label,
@@ -195,12 +230,10 @@ export function initPayroll({call, message, root}) {
 
   // ----- customers -----
   async function customers(body) {
-    put(body, h('div', {className: 'tools'}, h('button', {className: 'primary', onclick: () => customerForm(body)}, 'Add customer')), h('p', {className: 'muted'}, 'Loading…'));
+    put(body, h('div', {className: 'tools'}, h('button', {className: 'primary', onclick: () => customerForm(body)}, '+ Add customer')), h('p', {className: 'muted'}, 'Loading…'));
     let list;
     try { list = (await call('listPayrollCustomers', {})).customers; }
     catch (e) { body.lastChild.textContent = e.message; return; }
-    // 14 Dec 2026: "Add customer" on Home opens the form here once the list has loaded.
-    if (pendingForm) { pendingForm = false; customerForm(body); return; }
     put(body, body.firstChild, list.length ? h('table', {className: 'grid'},
       h('thead', {}, h('tr', {}, ['Name', 'Flat', 'Vehicles', 'Days and time', 'Monthly', 'Status', ''].map(x => h('th', {}, x)))),
       h('tbody', {}, list.map(c => h('tr', {},
@@ -209,66 +242,147 @@ export function initPayroll({call, message, root}) {
         h('td', {}, c.vehicles.map(v => v.plate).join(', ')),
         h('td', {}, WEEKDAYS.filter(([n]) => c.plan.weekdays.includes(n)).map(([, l]) => l).join(' '), h('br'), h('small', {}, `${hourLabel(c.plan.startHour)} to ${hourLabel(c.plan.endHour)}`)),
         h('td', {}, rupees(c.monthlyPricePaise)),
-        h('td', {}, h('span', {className: 'status ' + c.status}, c.status)),
+        h('td', {}, h('span', {className: 'status ' + statusClass(c.status)}, STATUS_NAMES[c.status] ?? c.status)),
         h('td', {}, h('button', {onclick: () => customerForm(body, c)}, 'Edit'))))))
-      : h('p', {className: 'empty'}, 'No customers yet. Add the first customer from Prestige High Fields.'));
+      : h('p', {className: 'empty'}, 'No payroll customers yet. Press + Add customer to add the first one.'));
   }
 
+  // 14 Dec 2026, round 3 (Aman): Add customer opens as a pop-up wherever it is pressed (Home,
+  // Customers, here); every package is offered as a choice and fills an editable price; Scooter
+  // and "Others" vehicle types; the Customer app's parking floor and slot; required fields starred
+  // and marked red. The society is what is in the box when saving (it used to keep a default).
   function customerForm(body, c = null) {
-    const v = c ?? {name: '', phone: '', societyId: overview.societies[0]?.id ?? '', societyName: '', tower: '', flat: '', notes: '', status: 'active',
-      vehicles: [{plate: '', vehicleKind: 'car', parking: ''}], plan: {weekdays: [1, 3, 5], startHour: 7, endHour: 10, washKind: 'wetOutside'}, monthlyPricePaise: 99900, startDate: todayIST()};
+    const wrapBody = h('div', {className: 'form customer-form'});
+    const v = c ?? {name: '', phone: '', societyId: '', societyName: '', tower: '', flat: '', notes: '', status: 'active',
+      vehicles: [{plate: '', vehicleKind: 'hatchback', parking: '', floor: ''}], plan: {weekdays: [1, 3, 5], startHour: 7, endHour: 10, washKind: 'wetOutside'}, monthlyPricePaise: null, startDate: todayIST()};
     const input = (value, attrs = {}) => h('input', {type: 'text', value: value ?? '', ...attrs});
-    const name = input(v.name, {maxlength: 80}), phone = input(v.phone.replace(/^\+91/, ''), {inputmode: 'tel', placeholder: '10-digit mobile'});
-    // 14 Dec 2026 (Aman): one location search everywhere: our societies and Google suggestions after
-    // 3 letters; Enter keeps a society name that is not in the list.
-    let chosen = {id: v.societyId || '', name: v.societyId ? (overview.societies.find(s => s.id === v.societyId)?.name ?? v.societyName) : v.societyName};
-    const society = placeField({call, label: 'Society', value: chosen.name, societies: () => overview.societies, text: p => p.name,
-      onType: t => { chosen = {id: '', name: t.trim()}; }, onPick: p => { chosen = p.kind === 'society' ? {id: p.societyId, name: p.name} : {id: '', name: p.name}; suggest(); }});
-    const tower = input(v.tower), flat = input(v.flat), notes = h('textarea', {maxlength: 1000}, v.notes ?? '');
+    const name = input(v.name, {maxlength: 80, autocomplete: 'off'}), phone = input(v.phone.replace(/^\+91/, ''), {inputmode: 'tel', placeholder: '98765 43210', autocomplete: 'off'});
+    let chosen = {id: v.societyId || '', name: v.societyId ? (overview.societies.find(s => s.id === v.societyId)?.name ?? v.societyName) : v.societyName,
+      area: v.area ?? '', city: v.city ?? '', pincode: v.pincode ?? '', location: v.location ?? null};
+    const society = placeField({call, label: 'Society or building', required: true, value: chosen.name, societies: () => overview.societies, text: p => p.name, city: v.city || 'Hyderabad',
+      onType: t => { chosen = {id: '', name: t.trim(), area: '', city: society?.city ?? '', pincode: '', location: null}; },
+      onPick: p => { chosen = {id: p.kind === 'society' ? p.societyId : (overview.societies.some(x => x.id === p.societyId) ? p.societyId : ''), name: p.name, area: p.area ?? '', city: p.city || society.city || '', pincode: p.pincode ?? '',
+        location: Number.isFinite(p.latitude) && Number.isFinite(p.longitude) ? {latitude: p.latitude, longitude: p.longitude} : null}; suggest(); }});
+    const tower = input(v.tower, {placeholder: 'Tower or building'}), flat = input(v.flat, {placeholder: 'Flat number'}), notes = h('textarea', {maxlength: 1000, placeholder: 'Example: use the B2 ramp near the gym, white car next to the pillar'}, v.notes ?? '');
     const vehicleRows = h('div', {className: 'vehicles'});
-    const addVehicle = (x = {plate: '', vehicleKind: 'car', parking: ''}) => {
-      const row = h('div', {className: 'vehicle-row'}, input(x.plate, {placeholder: 'Number plate', 'aria-label': 'Number plate'}),
-        h('select', {'aria-label': 'Vehicle type'}, ['car', 'hatchback', 'sedan', 'suv', 'bike'].map(k => h('option', {value: k, selected: k === x.vehicleKind}, k))),
-        input(x.parking, {placeholder: 'Parking slot', 'aria-label': 'Parking slot'}), h('button', {type: 'button', onclick: () => { row.remove(); suggest(); }}, 'Remove'));
-      vehicleRows.append(row);
+    const addVehicle = (x = {plate: '', vehicleKind: 'hatchback', parking: '', floor: ''}) => {
+      const known = VEHICLE_KINDS.some(([k]) => k === x.vehicleKind) || x.vehicleKind === 'car';
+      const kind = h('select', {'aria-label': 'Vehicle type'}, VEHICLE_KINDS.map(([k, l]) => h('option', {value: k, selected: k === (x.vehicleKind === 'car' ? 'sedan' : known ? x.vehicleKind : 'other')}, l)));
+      const other = input(known ? '' : x.vehicleKind, {placeholder: 'Type the vehicle type', 'aria-label': 'Other vehicle type', maxlength: 30, className: 'other-kind'});
+      const floors = [...FLOORS, 'Other'];
+      const floorKnown = !x.floor || FLOORS.includes(x.floor);
+      const floor = h('select', {'aria-label': 'Parking floor'}, h('option', {value: ''}, 'Parking floor'), floors.map(f => h('option', {value: f, selected: f === (floorKnown ? x.floor : 'Other')}, f)));
+      const floorOther = input(floorKnown ? '' : x.floor, {placeholder: 'Type the floor', 'aria-label': 'Other parking floor', maxlength: 30, className: 'other-kind'});
+      const plate = input(x.plate, {placeholder: 'TS 09 EA 4521', 'aria-label': 'Vehicle number', maxlength: 15});
+      const model = input(x.name ?? '', {placeholder: 'Make and model (optional)', 'aria-label': 'Make and model', maxlength: 60});
+      const slot = input(x.parking, {placeholder: 'Slot number (optional)', 'aria-label': 'Slot number', maxlength: 60});
+      const sync = () => { other.hidden = kind.value !== 'other'; floorOther.hidden = floor.value !== 'Other'; };
+      kind.addEventListener('change', () => { sync(); if (kind.value === 'other') other.focus(); suggest(); });
+      floor.addEventListener('change', () => { sync(); if (floor.value === 'Other') floorOther.focus(); });
+      const row = h('div', {className: 'vehicle-row'},
+        h('label', {className: 'field'}, h('span', {}, 'Vehicle number', h('span', {className: 'req', 'aria-hidden': 'true'}, ' *')), plate),
+        h('label', {className: 'field'}, h('span', {}, 'Vehicle type', h('span', {className: 'req', 'aria-hidden': 'true'}, ' *')), kind, other),
+        h('label', {className: 'field'}, h('span', {}, 'Make and model'), model),
+        h('label', {className: 'field'}, h('span', {}, 'Parking floor'), floor, floorOther),
+        h('label', {className: 'field'}, h('span', {}, 'Slot number'), slot),
+        h('button', {type: 'button', className: 'link-button', onclick: () => { if (vehicleRows.children.length > 1) { row.remove(); suggest(); } }}, 'Remove'));
+      row._read = () => ({plate: plate.value.trim(), vehicleKind: kind.value === 'other' ? other.value.trim() : kind.value, kindChoice: kind.value, name: model.value.trim(), floor: floor.value === 'Other' ? floorOther.value.trim() : floor.value, parking: slot.value.trim()});
+      row._fields = {plate, kind, other, floor, floorOther};
+      sync(); vehicleRows.append(row);
     };
     v.vehicles.forEach(addVehicle);
     const days = WEEKDAYS.map(([n, l]) => h('label', {className: 'day'}, h('input', {type: 'checkbox', value: n, checked: v.plan.weekdays.includes(n)}), l));
+    const daysBox = h('fieldset', {className: 'days-box'}, h('legend', {}, 'Wash days'), h('div', {className: 'days'}, days));
     const hourSelect = sel => h('select', {}, Array.from({length: 20}, (_, i) => i + 4).map(x => h('option', {value: x, selected: x === sel}, hourLabel(x))));
     const start = hourSelect(v.plan.startHour), end = hourSelect(v.plan.endHour);
     const washKind = h('select', {}, [['wetOutside', 'Wet wash outside'], ['dryOutside', 'Dry wash (dusting)'], ['wetOutsideDryInside', 'Wet outside + dry inside']].map(([k, l]) => h('option', {value: k, selected: k === v.plan.washKind}, l)));
-    const price = input((v.monthlyPricePaise / 100).toString(), {inputmode: 'decimal'}), startDate = h('input', {type: 'date', value: v.startDate});
-    // 13 Dec 2026 (Aman): suggest the package from Pricing (by locality, city, state) for new customers.
-    const hint = h('small', {className: 'muted'});let typed = !!c, pricing = null;
-    price.addEventListener('input', () => { typed = true; });
-    const suggest = () => {
-      if (!pricing) return;
-      const place = overview.societies.find(x => x.id === chosen.id) ?? {city: 'Hyderabad'};
-      const kinds = [...vehicleRows.children].map(r => r.children[1].value), each = kinds.map(k => k === 'car' ? 'sedan' : k);
-      const parts = each.map(k => resolveAreaPrice(pricing.rules, place, k, pricing.vehicleTypes.find(t => t.kind === k)?.basePaise));
-      if (!parts.length || parts.some(x => !Number.isInteger(x.pricePaise))) { hint.textContent = 'Set package prices under Pricing to fill this in automatically.'; return; }
-      const total = parts.reduce((a, x) => a + x.pricePaise, 0), from = parts.find(x => x.rule)?.rule;
-      hint.textContent = 'Suggested ₹' + (total / 100).toLocaleString('en-IN') + (from ? ' (' + (from.locality || from.city || from.state) + ' price)' : ' (default price)') + '.';
-      if (!typed) price.value = String(total / 100);
-    };
+    const price = input(v.monthlyPricePaise ? (v.monthlyPricePaise / 100).toString() : '', {inputmode: 'decimal', placeholder: 'Pick a package or type the price'}), startDate = h('input', {type: 'date', value: v.startDate});
+    // Packages: the Pricing page's payroll price for this place, and the app's monthly plans
+    // (Basic, Premium, Extra premium; outside, or outside + inside) for the chosen days.
+    const picker = h('div', {className: 'package-picker', role: 'radiogroup', 'aria-label': 'Package'});
+    let pricing = null, packageId = c?.packageName ? 'saved' : '', packageName = c?.packageName ?? '', typed = !!c;
+    const hint = h('small', {className: 'muted'});
+    price.addEventListener('input', () => { typed = true; if (packageId && packageId !== 'custom') { hint.textContent = 'Price edited. The package name is kept.'; } });
+    const vehiclesNow = () => [...vehicleRows.children].map(r => r._read());
+    const weekdaysNow = () => days.map(d => d.firstChild).filter(x => x.checked).map(x => +x.value);
+    function suggest() {
+      const list = vehiclesNow(), frequency = weekdaysNow().length;
+      const place = {area: chosen.area, city: chosen.city || society.city || 'Hyderabad', ...(overview.societies.find(x => x.id === chosen.id) ?? {})};
+      const options = packageOptions({vehicles: list, frequency, pricing, place});
+      picker.replaceChildren(...options.map(o => h('label', {className: 'package' + (o.id === packageId ? ' picked' : '')},
+        h('input', {type: 'radio', name: 'package', value: o.id, checked: o.id === packageId}),
+        h('strong', {}, o.name), h('small', {}, o.detail), h('b', {}, o.pricePaise === null ? 'Type a price' : rupees(o.pricePaise) + ' / month'))));
+      picker.querySelectorAll('input').forEach(r => r.addEventListener('change', () => {
+        const o = options.find(x => x.id === r.value); packageId = o.id; packageName = o.id === 'custom' ? '' : o.name;
+        if (o.pricePaise !== null) { price.value = String(o.pricePaise / 100); typed = false; }
+        else { price.value = ''; price.focus(); }
+        if (o.washKind) washKind.value = o.washKind;
+        hint.textContent = o.id === 'custom' ? 'Type the monthly price.' : 'You can still change the price.';
+        suggest();
+      }));
+      const current = options.find(o => o.id === packageId);
+      if (current && current.pricePaise !== null && !typed) price.value = String(current.pricePaise / 100);
+    }
     vehicleRows.addEventListener('change', suggest);
-    call('getAreaPricing', {model: 'payroll'}).then(r => { pricing = r; suggest(); }).catch(() => {});
-    const status = h('select', {}, [['active', 'Active'], ['paused', 'Paused (travel)'], ['stopped', 'Stopped']].map(([k, l]) => h('option', {value: k, selected: k === v.status}, l)));
-    const save = h('button', {className: 'primary', onclick: async () => {
-      const data = {...(c ? {id: c.id} : {}), name: name.value, phone: phone.value, societyId: chosen.id || null, societyName: chosen.name, tower: tower.value, flat: flat.value, notes: notes.value,
-        vehicles: [...vehicleRows.children].map(r => ({plate: r.children[0].value, vehicleKind: r.children[1].value, parking: r.children[2].value})).filter(x => x.plate.trim()),
-        plan: {weekdays: days.map(d => d.firstChild).filter(x => x.checked).map(x => +x.value), startHour: +start.value, endHour: +end.value, washKind: washKind.value},
+    daysBox.addEventListener('change', suggest);
+    call('getAreaPricing', {model: 'payroll'}).then(r => { pricing = r; suggest(); }).catch(() => suggest());
+    const status = h('select', {className: 'status-select'}, [['active', 'Active'], ['paused', 'Paused (travel)'], ['stopped', 'Stopped']].map(([k, l]) => h('option', {value: k, selected: k === v.status}, l)));
+    const paintStatus = () => { status.dataset.status = status.value; };
+    status.addEventListener('change', paintStatus); paintStatus();
+    const f = (label, el, hint2, req) => { const x = field(label, el, hint2); if (req) star(x); return x; };
+    const nameField = f('Name', name, null, true), phoneField = f('WhatsApp number', phone, 'Reminders and wash photos go to this number.', true);
+    const priceField = h('div', {}, f('Monthly price (₹, paid in advance)', price, null, true), hint);
+    const formStatus = h('p', {role: 'status', 'aria-live': 'polite'});
+    const save = h('button', {className: 'primary', type: 'button', onclick: async () => {
+      // What is in the box is the society, even if it was typed after a pick (or filled by the browser).
+      if (society.value.trim() !== chosen.name) chosen = {id: '', name: society.value.trim(), area: '', city: society.city ?? '', pincode: '', location: null};
+      const list = vehiclesNow().filter((x, i) => x.plate || i === 0);
+      const checks = [
+        {el: name, ok: name.value.trim().length >= 2, message: 'Enter the customer’s name (at least 2 letters).'},
+        {el: phone, ok: /^[6-9]\d{9}$/.test(phone.value.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '')), message: 'Enter a 10-digit mobile number starting with 6, 7, 8 or 9.'},
+        {el: society.input, ok: chosen.name.length >= 2, message: 'Choose or type the society or building.'},
+        ...[...vehicleRows.children].flatMap(r => { const x = r._read(); return [
+          {el: r._fields.plate, ok: /^[A-Z0-9]{4,15}$/.test(x.plate.toUpperCase().replace(/[\s-]/g, '')), message: 'Enter the vehicle number, like TS09EA4521.'},
+          {el: r._fields.other, ok: x.kindChoice !== 'other' || x.vehicleKind.length >= 2, message: 'Type the vehicle type.'}]; }),
+        {el: days[0].firstChild, ok: weekdaysNow().length > 0, message: 'Choose at least one wash day.'},
+        {el: end, ok: +end.value > +start.value, message: 'The end time must be after the start time.'},
+        {el: price, ok: Number(price.value) >= 1 && Number(price.value) <= 100000, message: 'Pick a package or type the monthly price.'},
+        {el: startDate, ok: /^\d{4}-\d{2}-\d{2}$/.test(startDate.value), message: 'Choose the start date.'},
+      ];
+      if (!checkForm(wrapBody, checks)) { const n = checks.filter(x => !x.ok).length; formStatus.className = 'error-text'; formStatus.textContent = n === 1 ? 'Fix the field marked in red.' : `Fix the ${n} fields marked in red.`; return; }
+      formStatus.className = 'muted'; formStatus.textContent = 'Saving…'; save.disabled = true;
+      const data = {...(c ? {id: c.id} : {}), name: name.value.trim(), phone: phone.value, societyId: chosen.id || null, societyName: chosen.name,
+        area: chosen.area, city: chosen.city, pincode: /^\d{6}$/.test(chosen.pincode ?? '') ? chosen.pincode : '', ...(chosen.location ? {location: chosen.location} : {}),
+        tower: tower.value, flat: flat.value, notes: notes.value, packageName: packageName.slice(0, 80),
+        vehicles: list.map(x => ({plate: x.plate.toUpperCase().replace(/[\s-]/g, ''), vehicleKind: x.vehicleKind, name: x.name, floor: x.floor, parking: x.parking})),
+        plan: {weekdays: weekdaysNow(), startHour: +start.value, endHour: +end.value, washKind: washKind.value},
         monthlyPricePaise: Math.round(Number(price.value) * 100), startDate: startDate.value, status: status.value};
-      await run(() => call('savePayrollCustomer', data), c ? 'Customer updated.' : 'Customer added. Their jobs appear in the planner on their wash days.');
-      customers(body);
+      try {
+        await call('savePayrollCustomer', data);
+      } catch (e) {
+        save.disabled = false; formStatus.className = 'error-text'; formStatus.textContent = e.message || 'Not saved. Try again.';
+        markServerError(wrapBody, e.message, {'the name': name, 'phone|mobile': phone, 'society': society.input, 'number plate|vehicle': vehicleRows.firstChild?._fields.plate, 'price': price, 'start date': startDate, 'wash days': days[0].firstChild, 'time window': end});
+        return;
+      }
+      closeModal();
+      message(c ? 'Customer updated.' : 'Customer added. Their jobs appear in the planner on their wash days.');
+      if (tab === 'customers' && !root.hidden && document.getElementById('payroll-body')) customers(document.getElementById('payroll-body'));
+      onCustomerSaved?.();
     }}, c ? 'Save changes' : 'Add customer');
-    put(body, h('div', {className: 'form'}, h('h3', {}, c ? 'Edit customer' : 'Add customer'),
-      h('div', {className: 'facts'}, field('Name', name), field('WhatsApp number', phone, 'Reminders and wash photos go to this number.'), society.el, field('Tower', tower), field('Flat', flat)),
-      h('h3', {}, 'Vehicles'), vehicleRows, h('button', {type: 'button', onclick: () => { addVehicle(); suggest(); }}, 'Add vehicle'),
-      h('h3', {}, 'Monthly plan'), h('div', {className: 'days'}, days),
-      h('div', {className: 'facts'}, field('From', start), field('To', end, 'The Captain should finish in this window. It still counts if done the same day.'), field('Wash', washKind), h('div', {}, field('Monthly package (₹, paid in advance)', price), hint), field('Start date', startDate), field('Status', status)),
-      field('Notes for the Captain (gate pass, key, cover)', notes),
-      h('div', {className: 'actions'}, save, h('button', {onclick: () => customers(body)}, 'Cancel'))));
+    wrapBody.append(
+      h('div', {className: 'facts'}, nameField, phoneField),
+      h('h3', {}, 'Where is the vehicle?'),
+      h('div', {className: 'facts'}, society.el, f('Tower or building', tower), f('Flat', flat)),
+      h('h3', {}, 'Vehicles'), vehicleRows, h('button', {type: 'button', onclick: () => { addVehicle(); suggest(); }}, '+ Add another vehicle'),
+      h('h3', {}, 'Monthly plan'), daysBox,
+      h('div', {className: 'facts'}, f('From', start), f('To', end, 'The Captain should finish in this window. It still counts if done the same day.'), f('Wash', washKind)),
+      h('h3', {}, 'Package', h('span', {className: 'req', 'aria-hidden': 'true'}, ' *')), picker,
+      h('div', {className: 'facts'}, priceField, f('Start date', startDate, null, true), f('Status', status)),
+      f('Notes for the Captain (gate pass, key, cover)', notes),
+      h('p', {className: 'muted small'}, h('span', {className: 'req'}, '*'), ' Required'),
+      h('div', {className: 'actions'}, save, h('button', {type: 'button', onclick: closeModal}, 'Cancel')), formStatus);
+    openModal({title: c ? 'Edit customer' : 'Add customer', sub: 'Payroll: an offline customer whose washes are planned for your salaried Captains.', body: wrapBody, wide: true});
+    suggest();
   }
 
   // ----- payments due -----
@@ -356,11 +470,11 @@ export function initPayroll({call, message, root}) {
         : h('p', {className: 'empty'}, 'No approved Captains yet. Approve one in Captain reviews first.')));
   }
 
-  // 14 Dec 2026 (Aman): Add customer from Home or the Customers page, in Payroll mode.
+  // 14 Dec 2026 (Aman): Add customer from Home or the Customers page, in Payroll mode, opens the
+  // form as a pop-up right there (it used to jump to Payroll & planner).
   async function addCustomer() {
-    pendingForm = true; tab = 'customers';
-    if (!overview || root.hidden) await show(); else render();
-    root.scrollIntoView?.({block: 'start'});
+    if (!overview) { try { overview = await call('getPayrollOverview'); } catch (e) { message(e.message || 'Payroll details could not be loaded.', true); return; } }
+    customerForm(null);
   }
 
   return {show, hide, addCustomer};

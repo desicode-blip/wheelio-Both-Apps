@@ -16,6 +16,7 @@ import {requireCaptainReviewer,CaptainReviewError} from './captain-review.mjs';
 
 const fail=(code,message)=>{throw new CaptainReviewError(code,message);};
 const version=s=>s?.updateTime?`${s.updateTime.seconds}:${s.updateTime.nanoseconds}`:'new';
+import {planTariff} from './monthly-plan.mjs';
 export const LEVELS=['locality','city','state'];
 export const PAYROLL_KINDS=[['hatchback','Hatchback'],['sedan','Sedan or compact SUV'],['suv','SUV or MUV'],['bike','Bike or scooter']];
 // Places usually carry a city but no state; these fill the state for common cities.
@@ -89,7 +90,8 @@ export async function getAreaPricing(s,auth,data){
     return {model,version:version(ops),unit:'perWash',vehicleTypes:(cfg.vehicleTypes??[]).map(v=>({kind:v.kind,name:v.name,basePaise:v.pricePaise??null})),rules,places:await knownPlaces(s,cfg,rules)};
   }
   const p=pay.data()??{},rules=p.rules??[];
-  return {model,version:version(pay),unit:'perMonth',vehicleTypes:PAYROLL_KINDS.map(([kind,name])=>({kind,name,basePaise:p.base?.[kind]??null})),rules,places:await knownPlaces(s,cfg,rules)};
+  // 14 Dec 2026: the app's monthly plan tariff, so Add customer can offer every package.
+  return {model,version:version(pay),unit:'perMonth',vehicleTypes:PAYROLL_KINDS.map(([kind,name])=>({kind,name,basePaise:p.base?.[kind]??null})),rules,places:await knownPlaces(s,cfg,rules),planTariff:planTariff(cfg)};
 }
 
 /** data: {model, expectedVersion, action: 'save'|'delete'|'base', rule?, id?, base?} */

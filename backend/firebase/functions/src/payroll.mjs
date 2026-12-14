@@ -177,7 +177,13 @@ function vehicles(list) {
     vehicleKind: text(v?.vehicleKind ?? 'car', 2, 30, 'the vehicle type'),
     name: optionalText(v?.name, 60, 'the vehicle name'),
     parking: optionalText(v?.parking, 60, 'the parking slot'),
+    // 14 Dec 2026: the same parking floor the Customer app asks for (B3, B2, B1, Ground, Open, or typed).
+    floor: optionalText(v?.floor, 30, 'the parking floor'),
   }));
+}
+function position(p) {
+  if (!Number.isFinite(p?.latitude) || !Number.isFinite(p?.longitude) || Math.abs(p.latitude) > 90 || Math.abs(p.longitude) > 180) fail('invalid-argument', 'Choose the society again from the suggestions.');
+  return {latitude: p.latitude, longitude: p.longitude};
 }
 function plan(p) {
   const weekdays = [...new Set(p?.weekdays ?? [])].sort();
@@ -200,6 +206,9 @@ export async function savePayrollCustomer(s, auth, data) {
     name: text(data.name, 2, 80, 'the name'), phone: normalPhone(data.phone),
     societyId: society?.id ?? null, societyName: society?.name ?? text(data.societyName, 2, 100, 'the society'),
     tower: optionalText(data.tower, 40, 'the tower'), flat: optionalText(data.flat, 40, 'the flat'),
+    area: optionalText(data.area, 120, 'the area'), city: optionalText(data.city, 80, 'the city'), pincode: optionalText(data.pincode, 6, 'the pincode'),
+    ...(data.location !== undefined && data.location !== null ? {location: position(data.location)} : {}),
+    packageName: optionalText(data.packageName, 80, 'the package'),
     vehicles: vehicles(data.vehicles), plan: plan(data.plan), monthlyPricePaise, startDate: data.startDate, status,
     notes: optionalText(data.notes, 1000, 'the notes'), updatedBy: reviewer.email, updatedAt: stamp(),
   };

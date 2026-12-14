@@ -17,6 +17,11 @@ const when = t => t ? new Intl.DateTimeFormat('en-IN', {dateStyle: 'medium', tim
 const initials = n => (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() ?? '').join('') || '?';
 const phoneText = p => { const d = String(p ?? '').replace(/\D/g, ''); return d.length >= 12 && d.startsWith('91') ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : (p || '—'); };
 const waLink = p => 'https://wa.me/' + String(p ?? '').replace(/\D/g, '');
+// 14 Dec 2026 (Aman): colour-coded statuses. Green done/active, amber in progress or paused,
+// red needs attention, blue booked, grey closed.
+export const STATUS_TONE = {active: 's-good', paused: 's-wait', stopped: 's-off', pendingPayment: 's-wait', paid: 's-info', planned: 's-info', onTheWay: 's-wait', washing: 's-wait',
+  photosReady: 's-good', approved: 's-good', completed: 's-good', cancelled: 's-off', expired: 's-off', disputed: 's-bad', missed: 's-bad'};
+const CUSTOMER_STATUS = {active: 'Active', paused: 'Paused', stopped: 'Stopped'};
 const STATUS = {pendingPayment: 'Awaiting payment', paid: 'Booked', onTheWay: 'On the way', washing: 'Washing', photosReady: 'Photos sent', approved: 'Done', cancelled: 'Cancelled', disputed: 'Disputed', planned: 'Planned', missed: 'Missed'};
 
 export function initCustomers({call, message, root, getModel = () => null, onAdd = null}) {
@@ -40,7 +45,7 @@ export function initCustomers({call, message, root, getModel = () => null, onAdd
     const n = v => v?.toLocaleString('en-IN');
     if (getModel() === 'payroll') return h('div', {class: 'kpis'},
       tile('Payroll customers', n(d?.total)), tile('Localities', n(d?.localities?.length)),
-      tile('Payroll Captains', n(d?.captains?.approved), '#/captains'), tile('Plan today', '→', '#/payroll'));
+      tile('Captains on payroll', n(d?.captains?.approved), '#/captains'), tile('Plan today', '→', '#/payroll'));
     return h('div', {class: 'kpis'},
       tile('App customers', n(d?.total)), tile('Localities', n(d?.localities?.length)),
       tile('Captains working', n(d?.captains?.approved), '#/captains'),
@@ -85,10 +90,11 @@ export function initCustomers({call, message, root, getModel = () => null, onAdd
         h('td', {}, h('div', {class: 'who'}, h('span', {class: 'avatar'}, initials(c.name)), h('div', {}, h('strong', {}, c.name || 'No name'), h('small', {}, phoneText(c.phone))))),
         h('td', {class: 'hide-sm'}, c.localities.join(', ') || h('span', {class: 'muted'}, '—')),
         h('td', {}, h('span', {class: 'tag ' + c.kind}, c.kind === 'offline' ? 'Offline' : 'App')),
+        h('td', {}, h('span', {class: 'status ' + (STATUS_TONE[c.status ?? 'active'] ?? 's-info')}, CUSTOMER_STATUS[c.status ?? 'active'] ?? c.status)),
         h('td', {class: 'hide-sm'}, when(c.createdAt)));
       return row;
     }));
-    box.append(h('table', {class: 'grid'}, h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', {class: 'hide-sm'}, 'Locality'), h('th', {}, 'Type'), h('th', {class: 'hide-sm'}, 'Joined'))), body));
+    box.append(h('table', {class: 'grid'}, h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', {class: 'hide-sm'}, 'Locality'), h('th', {}, 'Type'), h('th', {}, 'Status'), h('th', {class: 'hide-sm'}, 'Joined'))), body));
     if (data.nextOffset) box.append(h('button', {type: 'button', style: 'margin-top:12px', onclick: () => load({offset: data.nextOffset})}, 'Show more'));
     return box;
   }
@@ -112,7 +118,7 @@ export function initCustomers({call, message, root, getModel = () => null, onAdd
       const cu = d.customer, facts = h('div', {class: 'facts'});
       const fact = (label, value) => h('div', {class: 'fact'}, h('small', {}, label), h('span', {}, value || '—'));
       facts.append(fact('Type', cu.kind === 'offline' ? 'Offline (payroll)' : 'App customer'), fact('Joined', when(cu.createdAt)));
-      if (cu.kind === 'offline') facts.append(fact('Monthly package', rupees(cu.monthlyPricePaise)), fact('Started', cu.startDate), fact('Flat', [cu.tower, cu.flat].filter(Boolean).join(' ')), fact('Status', cu.status));
+      if (cu.kind === 'offline') facts.append(fact('Monthly package', rupees(cu.monthlyPricePaise)), fact('Started', cu.startDate), fact('Flat', [cu.tower, cu.flat].filter(Boolean).join(' ')), fact('Status', h('span', {class: 'status ' + (STATUS_TONE[cu.status] ?? 's-info')}, CUSTOMER_STATUS[cu.status] ?? cu.status)));
       else facts.append(fact('Email', cu.email), fact('Free washes left', String(cu.freeWashes ?? 0)));
       panel.append(facts);
       const places = cu.places ?? (cu.localities.length ? [{societyName: cu.localities[0], tower: cu.tower, floor: cu.flat}] : []);
@@ -122,7 +128,7 @@ export function initCustomers({call, message, root, getModel = () => null, onAdd
       panel.append(h('h3', {style: 'margin-top:16px'}, `Washes (${d.orders.length})`));
       panel.append(d.orders.length ? h('table', {class: 'grid'}, h('tbody', {}, d.orders.map(o => h('tr', {},
         h('td', {}, h('strong', {}, o.day ? when(Date.parse(o.day + 'T12:00:00+05:30')) : when(o.createdAt)), h('small', {style: 'display:block'}, [o.vehicleName, o.plate].filter(Boolean).join(' · '))),
-        h('td', {}, h('span', {class: 'status'}, STATUS[o.status] ?? o.status)),
+        h('td', {}, h('span', {class: 'status ' + (STATUS_TONE[o.status] ?? '')}, STATUS[o.status] ?? o.status)),
         h('td', {style: 'text-align:right'}, rupees(o.pricePaise)))))) : h('p', {class: 'muted'}, 'No washes yet.'));
     } catch (e) { if (drawer === panel) panel.lastChild.textContent = e.message || 'Details could not be loaded.'; }
   }

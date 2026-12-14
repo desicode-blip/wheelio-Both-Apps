@@ -98,3 +98,55 @@ test('10 Dec: Smart plan runs for the day, and one Captain can take a whole park
   assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').map(c => c.data.orderId), ['j1', 'j2']);
   portal.hide();
 });
+
+test('14 Dec: every package is offered for the vehicles and days, and fills an editable price', async () => {
+  const {packageOptions} = await import('../../apps/admin/public/payroll-admin.mjs');
+  const pricing = {rules: [], vehicleTypes: [{kind: 'hatchback', basePaise: 99900}, {kind: 'bike', basePaise: 49900}], planTariff: {car: {base: 199, perDay: 106, levelPerDay: 72, interiorPerDay: 80}, bike: {base: 99, perDay: 66, levelPerDay: 40, interiorPerDay: 0}}};
+  const car = packageOptions({vehicles: [{vehicleKind: 'hatchback', kindChoice: 'hatchback'}], frequency: 3, pricing, place: {city: 'Hyderabad'}});
+  assert.deepEqual(car.map(o => o.id), ['payroll', 'basic-out', 'premium-out', 'extraPremium-out', 'basic-in', 'premium-in', 'extraPremium-in', 'custom']);
+  assert.equal(car[0].pricePaise, 99900);
+  assert.equal(car.find(o => o.id === 'basic-out').pricePaise, (199 + 106 * 3) * 100);
+  assert.equal(car.find(o => o.id === 'premium-in').pricePaise, (199 + 106 * 3 + 72 * 3 + 80 * 3) * 100);
+  const scooter = packageOptions({vehicles: [{vehicleKind: 'scooter', kindChoice: 'scooter'}], frequency: 2, pricing, place: {}});
+  assert.ok(!scooter.some(o => o.id.endsWith('-in')), 'no inside cleaning for two-wheelers');
+  assert.equal(scooter[0].pricePaise, 49900, 'a scooter uses the bike price');
+  const other = packageOptions({vehicles: [{vehicleKind: 'Tempo', kindChoice: 'other'}], frequency: 1, pricing, place: {}});
+  assert.notEqual(other[0].id, 'payroll', 'no Pricing price for a typed vehicle type');
+});
+
+test('14 Dec: Add customer opens as a pop-up, marks missing fields red, and saves what is in the society box', async () => {
+  const {call, calls} = fakeServer();
+  const messages = [];
+  portal = initPayroll({call, message: (t, e) => messages.push([t, !!e]), root: document.getElementById('payroll-workspace')});
+  await portal.addCustomer(); await settle();
+  const modal = document.querySelector('.modal');
+  assert.ok(modal, 'a pop-up, not a jump to Payroll & planner');
+  assert.equal(document.getElementById('payroll-workspace').hidden, true);
+  assert.ok(modal.querySelectorAll('.req').length >= 6, 'required fields are starred');
+  assert.ok([...modal.querySelectorAll('select[aria-label="Vehicle type"] option')].some(o => o.textContent === 'Scooter'));
+  assert.ok([...modal.querySelectorAll('select[aria-label="Parking floor"] option')].map(o => o.textContent).join() .includes('B3,B2,B1,Ground,Open'));
+  const save = [...modal.querySelectorAll('button')].find(b => b.textContent === 'Add customer');
+  save.click(); await settle();
+  assert.ok(modal.querySelectorAll('.invalid').length >= 4, 'name, phone, society, vehicle number (and price) are marked red');
+  assert.ok(!calls.some(c => c.name === 'savePayrollCustomer'));
+  const text = (label, value) => { const el = modal.querySelector(`input[aria-label="${label}"]`) ?? [...modal.querySelectorAll('label.field')].find(l => l.textContent.startsWith(label))?.querySelector('input'); el.value = value; el.dispatchEvent(new dom.window.Event('input', {bubbles: true})); };
+  text('Name', 'Aman Test'); text('WhatsApp number', '7724916260');
+  const society = modal.querySelector('.place-box input');
+  society.value = 'My Home Avatar'; // as a browser fills it, with no typing event
+  text('Vehicle number', 'ts 09 ea 4521');
+  const kind = modal.querySelector('select[aria-label="Vehicle type"]'); kind.value = 'other'; kind.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+  text('Other vehicle type', 'Tempo');
+  const floor = modal.querySelector('select[aria-label="Parking floor"]'); floor.value = 'B2'; floor.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+  const pick = modal.querySelector('.package input[value="custom"]'); pick.checked = true; pick.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+  const price = [...modal.querySelectorAll('label.field')].find(l => l.textContent.startsWith('Monthly price')).querySelector('input');
+  price.value = '1200';
+  [...modal.querySelectorAll('button')].find(b => b.textContent === 'Add customer').click(); await settle();
+  const sent = calls.find(c => c.name === 'savePayrollCustomer')?.data;
+  assert.ok(sent, 'saved');
+  assert.equal(sent.societyName, 'My Home Avatar');
+  assert.equal(sent.societyId, null);
+  assert.deepEqual(sent.vehicles, [{plate: 'TS09EA4521', vehicleKind: 'Tempo', name: '', floor: 'B2', parking: ''}]);
+  assert.equal(sent.monthlyPricePaise, 120000);
+  assert.equal(document.querySelector('.modal'), null, 'the pop-up closes');
+  assert.deepEqual(messages.at(-1), ['Customer added. Their jobs appear in the planner on their wash days.', false]);
+});

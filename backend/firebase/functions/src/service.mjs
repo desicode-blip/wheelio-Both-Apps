@@ -6,7 +6,7 @@ import {listCaptainDirectory} from './captain-directory.mjs';
 import * as payroll from './payroll.mjs';
 import {listAdminCustomers,getAdminCustomer} from './admin-customers.mjs';
 import {setCaptainAccess} from './captain-access.mjs';
-import {getAdminHome,createAdminCustomer,createAdminCaptain} from './admin-people.mjs';
+import {getAdminHome,createAdminCustomer,createAdminCaptain,applyInvite,inviteFor} from './admin-people.mjs';
 import {prepareRefundRequest,listRefundRequests,reviewRefundRequest} from './refund-requests.mjs';
 import {migrateLegacyValue,migrateAfterCommit} from './coupon-migration.mjs';
 import {couponValue} from './coupon-ledger.mjs';
@@ -229,14 +229,16 @@ export class WashKrewService {
       await this.deleteAccount(auth,{confirm:true,role:previous.deletingRole},{preserveIdentity:true});resumed=true;
     }
     return this.db.runTransaction(async tx=>{
-      const [profile,captain,config]=await Promise.all([tx.get(ref),tx.get(captainRef),tx.get(this.db.doc('config/operations'))]);
+      // 14 Dec 2026: a number added from the admin portal before its first sign-in has an invite.
+      const [profile,captain,config,invite]=await Promise.all([tx.get(ref),tx.get(captainRef),tx.get(this.db.doc('config/operations')),tx.get(inviteFor(this,role,auth.token.phone_number))]);
       const old=profile.data()??{},wholeReset=old.deletionStatus==='completed';
       if(old.deletingRole||old.deletionStatus==='pending')fail('failed-precondition','Account removal is finishing. Try again shortly.');
       if(wholeReset&&!resumed&&!this.recentLoginAfter(auth,old.deletedAt))fail('failed-precondition','Log in with a fresh SMS code to create this app account again.');
       if(old.deletedRoles?.[role]&&!this.recentLoginAfter(auth,old.deletedRoles[role]))fail('failed-precondition','Log in with a fresh SMS code to create this app account again.');
       const roles=wholeReset?[]:old.roles??(profile.exists?['customer',...(captain.exists?['captain']:[])]:[]);
       const newRole=!roles.includes(role)||!!old.deletedRoles?.[role],roleNameKey=role+'Name';
-      const roleName=name||(newRole?'':old[roleNameKey]??(role==='captain'?captain.data()?.name:old.name)??'');
+      const invitedName=invite?.exists&&!(role==='captain'&&captain.exists)?String(invite.data().name??''):'';
+      const roleName=name||(newRole?invitedName:old[roleNameKey]??(role==='captain'?captain.data()?.name:old.name)??'');
       const values={phone:auth.token.phone_number,roles:[...new Set([...roles,role])],[roleNameKey]:roleName,updatedAt:stamp()};
       if(!profile.exists||wholeReset)tx.set(ref,{...values,name:roleName,email:auth.token.email??'',freeWashes:0,createdAt:stamp()});
       else tx.update(ref,{
@@ -244,7 +246,8 @@ export class WashKrewService {
         ...(roles.includes('captain')&&old.captainName===undefined?{captainName:captain.data()?.name??old.name??''}:{}),
         ...values,...(name&&roles.every(r=>r===role)?{name}:{}),[`deletedRoles.${role}`]:FieldValue.delete(),
       });
-      if(role==='captain'&&!captain.exists)tx.set(captainRef,{
+      if(invite?.exists&&!(role==='captain'&&captain.exists))applyInvite(tx,this,{uid,role,invite,captainExists:captain.exists,cfg:config.data()??{}});
+      else if(role==='captain'&&!captain.exists)tx.set(captainRef,{
         name:roleName,phone:auth.token.phone_number,approved:false,kycStatus:'notSubmitted',online:false,
         societyIds:[],rating:0,ratingCount:0,completedWashes:0,activeJobCount:0,
         paymentMode:config.data()?.paymentMode??'test',createdAt:stamp(),updatedAt:stamp(),
@@ -1436,7 +1439,8 @@ export class WashKrewService {
     }
     await this.evidence.deletePrefix(`profiles/${uid}/${role}.jpg`);
     if(role==='captain'){
-      for(const prefix of [`kyc/${uid}/`,`identity/${uid}/`])await this.evidence.deletePrefix(prefix);
+      const kycKey=(await captainRef.get()).data()?.kycKey;
+      for(const prefix of [`kyc/${uid}/`,`identity/${uid}/`,...(/^inv_[a-f0-9]{24}$/.test(kycKey??'')?[`kyc/${kycKey}/`]:[])])await this.evidence.deletePrefix(prefix);
       const identityChecks=await this.db.collection('identityChecks').where('captainId','==',uid).get();await commit(identityChecks.docs.map(d=>[d.ref,null]));
       await this.db.recursiveDelete(captainRef);
       await this.db.recursiveDelete(this.db.doc(`captainApplications/${uid}`));

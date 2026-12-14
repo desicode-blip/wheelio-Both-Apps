@@ -1,6 +1,7 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 import {getAuth,setPersistence,browserSessionPersistence,GoogleAuthProvider,signInWithPopup,reauthenticateWithPopup,onAuthStateChanged,signOut,connectAuthEmulator} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
 import {getFunctions,httpsCallable,connectFunctionsEmulator} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js';
+import {getStorage,ref as storageRef,uploadBytes} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js';
 import {config} from './config.mjs';
 import {reviewRequirements} from './review-form.mjs';
 import {initPayroll} from './payroll-admin.mjs';
@@ -45,15 +46,18 @@ function toast(text,kind='ok'){
   t.append(element('span',kind==='ok'?'✓':'!','toast-icon'),element('span',text));document.body.append(t);
   setTimeout(()=>t.classList.add('out'),kind==='ok'?3500:6000);setTimeout(()=>t.remove(),kind==='ok'?4000:6500);
 }
+// 14 Dec 2026 (Aman: an old "Check the name. [400]" stayed on top after a successful save):
+// a success message now clears the red banner.
 function message(text,error=false){
   if(!text||text.endsWith('…')){if(!text){$('message').hidden=true;$('message').textContent='';}return;}
   if(error){$('message').textContent=text;$('message').className='error';$('message').hidden=false;}
+  else{$('message').hidden=true;$('message').textContent='';}
   toast(text,error?'error':'ok');
 }
 const spinner=(text='Loading…')=>{const e=element('div',undefined,'loader');e.append(element('span',undefined,'spin'),element('span',text));return e;};
 const unspin=el=>el.querySelector(':scope > .loader')?.remove();
 // 7 Dec 2026 (OP-PAYROLL): operating-model switch and payroll tools. See payroll-admin.mjs.
-const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace')}):null;
+const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace'),onCustomerSaved:()=>{homePortal?.load();if(location.hash==='#/customers')customersPortal?.show?.();}}):null;
 // 13 Dec 2026 (Aman): Captains table and prices by area. Both follow the master switch.
 // 14 Dec 2026: declared before the portals below read it (a later declaration crashed the page and the sign-in button did nothing).
 let operatingModel='marketplace';
@@ -64,10 +68,15 @@ const customersPortal=typeof initCustomers==='function'&&$('customers-workspace'
 const menuCounts={};
 const homePortal=typeof initHome==='function'&&$('home-workspace')?initHome({call:(n,d)=>call(n,d),message,root:$('home-workspace'),switchRoot:$('model-switch'),getModel:()=>operatingModel,getCounts:()=>menuCounts,
   onAddCustomer:()=>addCustomer(),onAddCaptain:()=>peoplePortal?.addCaptain(),onFind:()=>{location.hash='#/customers';setTimeout(()=>$('quick-phone')?.focus(),50);}}):null;
-const peoplePortal=typeof initPeople==='function'?initPeople({call:(n,d)=>call(n,d),toast,getModel:()=>operatingModel,getSocieties:()=>homePortal?.data?.societies??[],
-  onCustomerAdded:async r=>{location.hash='#/customers';homePortal?.load();await customersPortal?.search(r.phone);},
-  onCaptainAdded:async r=>{location.hash='#/captains';homePortal?.load();await loadList();openCaptain(r.id);}}):null;
-function addCustomer(){if(operatingModel==='payroll'){location.hash='#/payroll';payrollPortal?.addCustomer();}else peoplePortal?.addCustomer();}
+// 14 Dec 2026, round 3: Add Captain may upload ID photos to kyc/{key}/ (storage.rules lets an
+// approved reviewer do that only before the Captain record exists).
+const storage=config.emulator?null:getStorage(app);
+const upload=storage?async(path,blob)=>{await uploadBytes(storageRef(storage,path),blob,{contentType:'image/jpeg'});}:null;
+const peoplePortal=typeof initPeople==='function'?initPeople({call:(n,d)=>call(n,d),toast,upload,getModel:()=>operatingModel,getSocieties:()=>homePortal?.data?.societies??[],getPlaces:()=>homePortal?.data?.places??[],
+  onCustomerAdded:async r=>{homePortal?.load();if(!r.invited){location.hash='#/customers';await customersPortal?.search(r.phone);}},
+  onCaptainAdded:async r=>{homePortal?.load();location.hash='#/captains';await loadList();if(r.id)openCaptain(r.id);}}):null;
+// Add customer opens a pop-up where the admin is, in both business modes (it used to jump to Payroll & planner).
+function addCustomer(){if(operatingModel==='payroll')payrollPortal?.addCustomer();else peoplePortal?.addCustomer();}
 if($('add-captain'))$('add-captain').onclick=()=>peoplePortal?.addCaptain();
 // 10 Dec 2026 (Aman): side menu + one page at a time. 14 Dec: #/home is the overview page.
 const PAGES=['home','customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];

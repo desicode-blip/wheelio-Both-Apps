@@ -45,6 +45,7 @@ export function planVisits(start,weekdays){
 // + tier and interior allowances per day. config.monthlyPlanPricing.{car,bike} overrides.
 const DEFAULT_PRICING={car:{base:199,perDay:106,levelPerDay:72,interiorPerDay:80},bike:{base:99,perDay:66,levelPerDay:40,interiorPerDay:0}};
 
+export const planTariff=config=>({car:config?.monthlyPlanPricing?.car??DEFAULT_PRICING.car,bike:config?.monthlyPlanPricing?.bike??DEFAULT_PRICING.bike});
 export function planPricePaise(config,kind,frequency,level,coverage){
   const p=config.monthlyPlanPricing?.[kind==='bike'?'bike':'car']??DEFAULT_PRICING[kind==='bike'?'bike':'car'];
   if(['base','perDay','levelPerDay','interiorPerDay'].some(k=>typeof p[k]!=='number'||!Number.isFinite(p[k])||p[k]<0))fail('failed-precondition','Monthly plans are not priced yet.');

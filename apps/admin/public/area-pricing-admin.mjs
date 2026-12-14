@@ -15,6 +15,7 @@ const h = (tag, attrs = {}, ...kids) => {
 const rupees = p => Number.isInteger(p) ? '₹' + (p / 100).toLocaleString('en-IN', {maximumFractionDigits: 2}) : '—';
 const paise = v => { const t = String(v ?? '').trim().replace(/[₹,\s]/g, ''); if (!t) return null; return /^\d{1,6}(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : NaN; };
 import {placeField} from './place-field.mjs';
+import {star, checkForm} from './form-check.mjs';
 const norm = v => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const LEVEL = {state: 'State', city: 'City', locality: 'Locality'};
 const ORDER = {state: 0, city: 1, locality: 2};
@@ -63,11 +64,11 @@ export function initAreaPricing({call, message, toast, root, getModel, onSaved =
     // 14 Dec 2026 (Aman): the same location search as everywhere: after 3 letters, places we
     // already price and Google suggestions; Enter keeps what was typed. Picking fills the wider fields.
     const known = list => () => list;
-    const state = placeField({call, label: 'State', value: r.state, placeholder: 'e.g. Telangana', localTag: 'Saved', text: p => p.kind === 'place' ? (p.state || p.name) : p.name,
+    const state = placeField({call, label: 'State', value: r.state, placeholder: 'e.g. Telangana', localTag: 'Saved', city: null, text: p => p.kind === 'place' ? (p.state || p.name) : p.name,
       societies: known(data.places.states.map(x => ({id: x, name: x, area: ''}))), onPick: p => { if (p.kind === 'place' && p.state) state.value = p.state; }});
-    const city = placeField({call, label: 'City', value: r.city, placeholder: 'e.g. Hyderabad', localTag: 'Saved', text: p => p.kind === 'place' ? (p.city || p.name) : p.name,
+    const city = placeField({call, label: 'City', value: r.city, placeholder: 'e.g. Hyderabad', localTag: 'Saved', city: null, text: p => p.kind === 'place' ? (p.city || p.name) : p.name,
       societies: known(data.places.cities.map(x => ({id: x.city, name: x.city, area: '', state: x.state}))), onPick: p => { if (p.state) state.value = p.state; }});
-    const locality = placeField({call, label: 'Locality', value: r.locality, placeholder: 'e.g. Narsingi', localTag: 'Saved', text: p => p.kind === 'place' ? (p.area || p.name) : p.name,
+    const locality = placeField({call, label: 'Locality', value: r.locality, placeholder: 'e.g. Narsingi', localTag: 'Saved', city: null, text: p => p.kind === 'place' ? (p.area || p.name) : p.name,
       societies: known(data.places.localities.map(x => ({id: x.locality, name: x.locality, area: '', city: x.city, state: x.state}))), onPick: p => { if (p.city) city.value = p.city; if (p.state) state.value = p.state; }});
     const cityWrap = city.el, locWrap = locality.el;
     const sync = () => { cityWrap.hidden = level.value === 'state'; locWrap.hidden = level.value !== 'locality'; };
@@ -77,19 +78,26 @@ export function initAreaPricing({call, message, toast, root, getModel, onSaved =
     const saveBtn = h('button', {type: 'button', class: 'primary'}, rule ? 'Save changes' : 'Add area price'), cancel = h('button', {type: 'button'}, 'Cancel');
     cancel.onclick = () => { editing = null; render(); };
     saveBtn.onclick = async () => {
-      const out = {};
-      for (const {kind, input} of prices) { const p = paise(input.value); if (Number.isNaN(p) || (p !== null && p < 100)) { message('Enter prices in rupees, like 149 or 149.50.', true); return; } if (p !== null) out[kind] = p; }
-      if (!Object.keys(out).length) { message('Enter at least one price. Leave a vehicle empty to use the wider price.', true); return; }
+      // 14 Dec 2026 (Aman): mark missing or wrong fields in red instead of only a message.
+      const out = {}, bad = prices.filter(({input}) => { const p = paise(input.value); return Number.isNaN(p) || (p !== null && p < 100); });
+      for (const {kind, input} of prices) { const p = paise(input.value); if (Number.isInteger(p) && p >= 100) out[kind] = p; }
+      const place = level.value === 'state' ? state : level.value === 'city' ? city : locality;
+      const checks = [{el: place.input, ok: place.value.trim().length >= 2, message: `Enter the ${level.value === 'state' ? 'state' : level.value === 'city' ? 'city' : 'locality'}.`},
+        ...bad.map(({input}) => ({el: input, ok: false, message: 'Enter the price in rupees, like 149 or 149.50.'})),
+        ...(!bad.length && !Object.keys(out).length ? [{el: prices[0].input, ok: false, message: 'Enter at least one price. Leave a vehicle empty to use the wider price.'}] : [])];
+      if (!checkForm(box, checks)) return;
       saveBtn.disabled = true;
       const where = level.value === 'state' ? state.value : level.value === 'city' ? city.value : locality.value;
       const ok = await save({action: 'save', rule: {id: rule?.id, level: level.value, state: state.value, city: city.value, locality: locality.value, prices: out}}, `Prices for ${where.trim()} saved.`);
       if (!ok) saveBtn.disabled = false;
     };
-    return h('div', {class: 'area-editor'},
+    const box = h('div', {class: 'area-editor'},
       h('div', {class: 'price-grid place-grid'}, h('label', {}, 'Area type', level), state.el, cityWrap, locWrap),
       h('p', {class: 'muted'}, 'Leave a vehicle empty to use the city, state or base price for it.'),
-      h('div', {class: 'price-grid'}, prices.map(({kind, input}) => h('label', {}, data.vehicleTypes.find(v => v.kind === kind).name + unit, input))),
+      h('div', {class: 'price-grid'}, prices.map(({kind, input}) => h('label', {class: 'field'}, data.vehicleTypes.find(v => v.kind === kind).name + unit, input))),
       h('div', {class: 'actions'}, saveBtn, cancel));
+    for (const f of [state.el, city.el, locality.el]) star(f);
+    return box;
   }
 
   function rulesCard() {

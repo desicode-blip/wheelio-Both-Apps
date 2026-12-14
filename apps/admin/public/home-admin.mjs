@@ -35,6 +35,8 @@ export function alertItems(model, data, counts = {}) {
     add(counts.refunds > 0, `${counts.refunds} refund request${counts.refunds === 1 ? '' : 's'}`, 'Awaiting review.', '#/refunds');
     add(counts.selfies > 0, `${counts.selfies} selfie check${counts.selfies === 1 ? '' : 's'}`, 'Job selfies that need a person.', '#/selfies');
   }
+  // Added from the portal, waiting for their first SMS sign-in (then their account opens by itself).
+  add(c.invitedCaptains > 0, `${c.invitedCaptains} added Captain${c.invitedCaptains === 1 ? '' : 's'} not signed in yet`, 'Approved already. Ask them to sign in to the Captain app with their number.', '#/captains', 'info');
   add(counts.deletions > 0, `${counts.deletions} account deletion request${counts.deletions === 1 ? '' : 's'}`, 'Call the registered number to confirm.', '#/deletions');
   return items;
 }

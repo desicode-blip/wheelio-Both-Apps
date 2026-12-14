@@ -7,11 +7,14 @@
 //                   Payroll mode keeps the existing offline-customer form (savePayrollCustomer).
 // createAdminCaptain   the admin adds a Captain directly: already approved, no app application.
 //
-// Linking: both "create" calls make (or reuse) the Firebase sign-in account for that phone
-// number. When the person later signs in to the app with an SMS code for the same number,
-// Firebase signs them in to this same account, so the profile made here is theirs. No app
-// change is needed: registerAccount keeps an existing Captain record and adds the role.
-import {randomUUID} from 'node:crypto';
+// Linking (changed 14 Dec 2026, round 3): the server is not allowed to create Firebase sign-in
+// accounts (it has no Firebase Auth admin access in production, which made "Add and approve
+// Captain" fail with a 500). So:
+//  - a number that already has a WashKrew profile (users.phone) is updated straight away;
+//  - a new number gets an invite, adminInvites/{role}_{phone}. The first time that person
+//    signs in to the app with an SMS code, registerAccount (service.mjs register) turns the
+//    invite into their approved Captain record (or customer name). No security setting changed.
+import {randomUUID, createHash} from 'node:crypto';
 import {FieldValue} from 'firebase-admin/firestore';
 import {geohashForLocation} from 'geofire-common';
 import {requireCaptainReviewer, CaptainReviewError} from './captain-review.mjs';
@@ -49,7 +52,7 @@ export async function getAdminHome(s, auth) {
   await requireCaptainReviewer(s, auth);
   const cfg = await s.config(), model = cfg.operatingModel === 'payroll' ? 'payroll' : 'marketplace', payroll = model === 'payroll';
   const today = todayIST(s), month = today.slice(0, 7);
-  const [orders, captains, customers, waiting, alerts, bills] = await Promise.all([
+  const [orders, captains, customers, waiting, alerts, bills, locations, invites] = await Promise.all([
     s.db.collection('orders').where('day', '==', today).limit(1000).get(),
     s.db.collection('captains').where('approved', '==', true).limit(1000).get(),
     payroll ? s.db.collection('payrollCustomers').where('status', '==', 'active').count().get()
@@ -58,6 +61,9 @@ export async function getAdminHome(s, auth) {
     payroll ? s.db.collection('payrollAlerts').where('read', '==', false).count().get() : null,
     // Read only: opening Payments due is what creates a month's bills.
     payroll ? s.db.collection('payrollBills').where('month', '==', month).limit(1000).get() : null,
+    // Places picked before (any app or admin Google pick), offered again in Add Captain.
+    s.db.collection('coverageLocations').limit(400).get(),
+    s.db.collection('adminInvites').limit(500).get(),
   ]);
   const team = captains.docs.filter(d => !d.data().deactivated && !d.data().deletionStatus && (d.data().employment ?? 'marketplace') === model);
   const names = new Map(captains.docs.map(d => [d.id, d.data().name ?? '']));
@@ -82,29 +88,43 @@ export async function getAdminHome(s, auth) {
       jobs: jobs.filter(j => j.state !== 'cancelled').length,
       unassigned: count('unassigned'), active: count('active') + count('assigned'), done: count('done'), problems: count('problem'), cancelled: count('cancelled'),
       payrollAlerts: alerts ? alerts.data().count : 0,
+      invitedCaptains: invites.docs.filter(d => d.data().role === 'captain').length,
+      invitedCustomers: invites.docs.filter(d => d.data().role === 'customer').length,
       paymentsDue: due.length, paymentsDuePaise: due.reduce((n, b) => n + Math.max(0, (b.amountPaise ?? 0) - (b.paidPaise ?? 0)), 0),
     },
     jobs: jobs.slice(0, 200), moreJobs: Math.max(0, jobs.length - 200),
     // For the Add Captain form: active societies/buildings to choose an area from.
     societies: (cfg.societies ?? []).filter(x => x.active !== false).map(x => ({id: x.id, name: x.name ?? '', area: x.area ?? '', city: x.city ?? '', mapped: validPosition(x.location)})),
+    places: pastPlaces(locations.docs.map(d => d.data()), captains.docs.map(d => d.data()), cfg.societies ?? []),
   };
 }
 
-// ---------- sign-in account for a phone number ----------
-async function accountFor(s, phone) {
-  if (!s.accounts?.findByPhone || !s.accounts?.createByPhone) fail('failed-precondition', 'Adding people is not available right now. Try again later.');
-  const find = async () => {
-    try { return (await s.accounts.findByPhone(phone)).uid; }
-    catch (e) { if (e?.code === 'auth/user-not-found') return null; throw e; }
+// Previously used places: saved Google picks and areas typed for other Captains. Public place
+// names and map points only; never a customer's flat or parking details.
+function pastPlaces(locations, captains, societies) {
+  const out = new Map(), skip = new Set(societies.map(x => String(x.name ?? '').trim().toLowerCase()));
+  const add = (name, area, city, location) => {
+    const key = String(name ?? '').trim().toLowerCase();
+    if (key.length < 2 || skip.has(key) || out.has(key)) return;
+    out.set(key, {name: String(name).trim(), area: area ?? '', city: city ?? '', ...(validPosition(location) ? {latitude: location.latitude, longitude: location.longitude} : {})});
   };
-  const found = await find();
-  if (found) return {uid: found, created: false};
-  try { return {uid: (await s.accounts.createByPhone(phone)).uid, created: true}; }
-  catch (e) {
-    // Someone signed in with this number a moment ago.
-    if (e?.code === 'auth/phone-number-already-exists') { const again = await find(); if (again) return {uid: again, created: false}; }
-    throw e;
+  for (const l of locations) if (l.active !== false) add(l.name, l.area, l.city, l.location);
+  for (const c of captains) {
+    for (const p of c.adminArea?.places ?? []) add(p.label, '', p.city, p);
+    if (c.serviceArea?.label) add(c.serviceArea.label, '', '', c.serviceArea.center);
   }
+  return [...out.values()].slice(0, 500);
+}
+
+// ---------- who is this phone number ----------
+const inviteRef = (s, role, phone) => s.db.doc(`adminInvites/${role}_${phone}`);
+// Where an admin uploads a Captain's ID photos before the Captain record exists: kyc/{uid}/
+// when the number already has an account, otherwise kyc/inv_…/ (kept on the record as kycKey,
+// so review, retention and account deletion still find them).
+export const inviteKycKey = phone => 'inv_' + createHash('sha256').update('washkrew-invite:' + phone).digest('hex').slice(0, 24);
+async function profileFor(s, phone) {
+  const found = await s.db.collection('users').where('phone', '==', phone).limit(2).get();
+  return found.docs[0]?.id ?? null;
 }
 function usable(profile, role) {
   const u = profile.data() ?? {};
@@ -118,18 +138,26 @@ function usable(profile, role) {
 export async function createAdminCustomer(s, auth, data = {}) {
   const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
   const name = text(data.name, 2, 80, 'the name'), phone = normalPhone(data.phone);
-  const {uid} = await accountFor(s, phone);
+  const uid = await profileFor(s, phone);
+  if (!uid) {
+    const ref = inviteRef(s, 'customer', phone);
+    await s.db.runTransaction(async tx => {
+      if ((await tx.get(ref)).exists) fail('already-exists', 'This number was already added. They become a customer when they first sign in to the app.');
+      tx.set(ref, {role: 'customer', phone, name, createdBy: reviewer.email, createdAt: stamp()});
+      tx.create(s.db.doc(`adminAdditions/${randomUUID()}`), {kind: 'customer', invited: true, reviewer: reviewer.email, createdAt: stamp()});
+    });
+    return {id: null, invited: true, newAccount: true};
+  }
   const ref = s.db.doc(`users/${uid}`);
   const result = await s.db.runTransaction(async tx => {
     const profile = await tx.get(ref), u = usable(profile, 'customer');
-    const roles = profile.exists ? (u.roles ?? ['customer']) : [];
+    const roles = u.roles ?? ['customer'];
     if (roles.includes('customer')) fail('already-exists', 'This phone number already has a customer account. Search for it on Customers.');
-    if (profile.exists) tx.update(ref, {roles: [...roles, 'customer'], customerName: name, ...(u.captainName === undefined && roles.includes('captain') ? {captainName: u.name ?? ''} : {}), customerAddedBy: reviewer.email, updatedAt: stamp()});
-    else tx.set(ref, {phone, roles: ['customer'], name, customerName: name, email: '', freeWashes: 0, customerAddedBy: reviewer.email, createdAt: stamp(), updatedAt: stamp()});
-    tx.create(s.db.doc(`adminAdditions/${randomUUID()}`), {kind: 'customer', accountId: uid, reviewer: reviewer.email, newAccount: !profile.exists, createdAt: stamp()});
-    return {newAccount: !profile.exists};
+    tx.update(ref, {roles: [...roles, 'customer'], customerName: name, ...(u.captainName === undefined && roles.includes('captain') ? {captainName: u.name ?? ''} : {}), customerAddedBy: reviewer.email, updatedAt: stamp()});
+    tx.create(s.db.doc(`adminAdditions/${randomUUID()}`), {kind: 'customer', accountId: uid, reviewer: reviewer.email, newAccount: false, createdAt: stamp()});
+    return {newAccount: false};
   });
-  return {id: uid, ...result};
+  return {id: uid, invited: false, ...result};
 }
 
 // ---------- add a Captain (already approved) ----------
@@ -148,53 +176,116 @@ function payoutOf(p) {
   }
   fail('invalid-argument', 'Choose UPI or bank account for payouts.');
 }
+export const DOCUMENT_KINDS = ['aadhaar', 'pan', 'selfie', 'bank'];
+const MAX_AREAS = 50;
+
+function areasOf(cfg, data) {
+  const societyIds = Array.isArray(data.societyIds) ? [...new Set(data.societyIds)] : [];
+  if (societyIds.length > MAX_AREAS) fail('invalid-argument', `Choose at most ${MAX_AREAS} societies.`);
+  const societies = societyIds.map(id => (cfg.societies ?? []).find(x => x.id === id && x.active !== false) ?? fail('invalid-argument', 'Choose societies from the list.'));
+  // 14 Dec round 3: any number of other places (Google picks or typed names), shown as chips.
+  const raw = Array.isArray(data.areas) ? data.areas : [];
+  if (data.areaLabel) raw.push({label: data.areaLabel, ...(data.areaPlace ?? {})});
+  if (raw.length > MAX_AREAS) fail('invalid-argument', `Add at most ${MAX_AREAS} areas.`);
+  const seen = new Set(), places = [];
+  for (const a of raw) {
+    const label = text(a?.label, 2, 120, 'the area name');
+    const mapped = a?.latitude !== undefined || a?.longitude !== undefined;
+    if (mapped && !validPosition(a)) fail('invalid-argument', 'Choose the area again from the suggestions.');
+    if (seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    places.push({label, ...(mapped ? {latitude: a.latitude, longitude: a.longitude} : {}), ...(typeof a?.city === 'string' && a.city ? {city: a.city.slice(0, 80)} : {})});
+  }
+  if (!societies.length && !places.length) fail('invalid-argument', 'Enter the Captain’s area.');
+  return {societyIds, societies, places};
+}
 
 export async function createAdminCaptain(s, auth, data = {}) {
   const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
-  const name = text(data.name, 2, 80, 'the name'), phone = normalPhone(data.phone);
+  const phone = normalPhone(data.phone);
+  // Step 1 of uploads: where the admin may put this Captain's ID photos (Storage rules check it).
+  if (data.prepare === true) {
+    const uid = await profileFor(s, phone);
+    if (uid && (await s.db.doc(`captains/${uid}`).get()).exists) fail('already-exists', 'This phone number already has a Captain account. Find them on Captains.');
+    if (!uid && (await inviteRef(s, 'captain', phone).get()).exists) fail('already-exists', 'This number was already added as a Captain. They are approved when they first sign in.');
+    return {kycKey: uid ?? inviteKycKey(phone)};
+  }
+  const name = text(data.name, 2, 80, 'the name');
   const employment = data.employment;
   if (!['marketplace', 'payroll'].includes(employment)) fail('invalid-argument', 'Choose Payroll or Marketplace.');
   const payout = payoutOf(data.payout);
   if (data.identityChecked !== true) fail('failed-precondition', 'Confirm you have checked this person’s identity before adding them.');
   const cfg = await s.config();
-  // Area: a society/building from the list, or an area name the Captain confirms on the map in the app.
-  const societyIds = Array.isArray(data.societyIds) ? [...new Set(data.societyIds)] : [];
-  if (societyIds.length > 10) fail('invalid-argument', 'Choose at most 10 societies.');
-  const societies = societyIds.map(id => (cfg.societies ?? []).find(x => x.id === id && x.active !== false) ?? fail('invalid-argument', 'Choose societies from the list.'));
-  const label = data.areaLabel === undefined || data.areaLabel === '' ? (societies[0] ? [societies[0].name, societies[0].area].filter(Boolean).join(', ') : '') : text(data.areaLabel, 2, 120, 'the area name');
-  if (!label) fail('invalid-argument', 'Enter the Captain’s area.');
+  const {societyIds, societies, places} = areasOf(cfg, data);
+  const label = places[0]?.label ?? [societies[0].name, societies[0].area].filter(Boolean).join(', ');
   const radiusKm = data.radiusKm ?? null;
   if (radiusKm !== null && (!Number.isInteger(radiusKm) || radiusKm < 1 || radiusKm > 10)) fail('invalid-argument', 'Choose a radius from 1 to 10 km.');
-  // A place picked from Google suggestions gives an exact map centre; otherwise a mapped society's.
-  if (data.areaPlace !== undefined && data.areaPlace !== null && !validPosition(data.areaPlace)) fail('invalid-argument', 'Choose the area again from the suggestions.');
-  const centre = data.areaPlace ? {latitude: data.areaPlace.latitude, longitude: data.areaPlace.longitude} : societies.map(x => x.location).find(validPosition);
-  const serviceArea = centre && radiusKm ? {center: {latitude: centre.latitude, longitude: centre.longitude}, radiusKm, label, geohash: geohashForLocation([centre.latitude, centre.longitude]), version: 1, updatedAt: stamp()} : null;
+  // The map centre is the first place with a map position (a Google pick), else a mapped society.
+  const centre = places.find(p => validPosition(p)) ?? societies.map(x => x.location).find(validPosition);
+  const serviceArea = centre && radiusKm ? {center: {latitude: centre.latitude, longitude: centre.longitude}, radiusKm, label, geohash: geohashForLocation([centre.latitude, centre.longitude]), version: 1} : null;
+  const documents = Array.isArray(data.documents) ? [...new Set(data.documents)] : [];
+  if (documents.some(k => !DOCUMENT_KINDS.includes(k))) fail('invalid-argument', 'Check the uploaded documents.');
 
-  const {uid} = await accountFor(s, phone);
-  const captainRef = s.db.doc(`captains/${uid}`), userRef = s.db.doc(`users/${uid}`), reviewId = randomUUID();
+  const uid = await profileFor(s, phone), kycKey = uid ?? inviteKycKey(phone);
+  for (const kind of documents) {
+    const m = s.evidence?.metadata ? await s.evidence.metadata(`kyc/${kycKey}/${kind}.jpg`) : null;
+    if (!m || !/^image\/(jpeg|png|webp)$/.test(m.contentType ?? '')) fail('failed-precondition', 'An uploaded document is missing. Upload it again.');
+  }
+  // Plain values only: the invite keeps these until the Captain's first sign-in.
+  const record = {
+    name, phone, approved: true, kycStatus: 'approved', online: false,
+    societyIds, requestedSocietyIds: societyIds, rating: 0, ratingCount: 0, completedWashes: 0, activeJobCount: 0,
+    paymentMode: cfg.paymentMode ?? 'test', employment, features: captainFeatures(employment),
+    payout, upi: payout.method === 'upi' ? payout.upi : '',
+    ...(serviceArea ? {serviceArea, areaPreference: {mode: 'serviceArea'}} : {}),
+    adminArea: {label, radiusKm, societyIds, places},
+    ...(documents.length ? {adminDocuments: documents} : {}), ...(uid ? {} : {kycKey}),
+    addedByAdmin: {by: reviewer.email, identityChecked: true},
+    approvedBy: reviewer.email, reviewReason: 'Added and approved by WashKrew admin.', reviewIssues: [], reviewedBy: reviewer.email,
+  };
+  const reviewId = randomUUID();
+  if (!uid) {
+    const ref = inviteRef(s, 'captain', phone);
+    await s.db.runTransaction(async tx => {
+      if ((await tx.get(ref)).exists) fail('already-exists', 'This number was already added as a Captain. They are approved when they first sign in.');
+      tx.set(ref, {role: 'captain', phone, name, captain: record, reviewer, createdBy: reviewer.email, createdAt: stamp()});
+      tx.create(s.db.doc(`adminAdditions/${reviewId}`), {kind: 'captain', invited: true, employment, reviewer: reviewer.email, createdAt: stamp()});
+    });
+    return {id: null, invited: true, employment, areaSet: !!serviceArea || employment === 'payroll'};
+  }
+  const captainRef = s.db.doc(`captains/${uid}`), userRef = s.db.doc(`users/${uid}`);
   await s.db.runTransaction(async tx => {
     const [captain, profile] = await Promise.all([tx.get(captainRef), tx.get(userRef)]);
     const u = usable(profile, 'captain');
     if (captain.exists) fail('already-exists', 'This phone number already has a Captain account. Find them on Captains.');
-    const roles = profile.exists ? (u.roles ?? ['customer']) : [];
-    if (profile.exists) tx.update(userRef, {roles: [...new Set([...roles, 'captain'])], captainName: name, ...(u.customerName === undefined && roles.includes('customer') ? {customerName: u.name ?? ''} : {}), updatedAt: stamp()});
-    else tx.set(userRef, {phone, roles: ['captain'], name, captainName: name, email: '', freeWashes: 0, createdAt: stamp(), updatedAt: stamp()});
-    tx.set(captainRef, {
-      name, phone, approved: true, kycStatus: 'approved', online: false,
-      societyIds, requestedSocietyIds: societyIds, rating: 0, ratingCount: 0, completedWashes: 0, activeJobCount: 0,
-      paymentMode: cfg.paymentMode ?? 'test', employment, features: captainFeatures(employment),
-      payout, upi: payout.method === 'upi' ? payout.upi : '', payoutReviewedAt: stamp(),
-      ...(serviceArea ? {serviceArea, areaPreference: {mode: 'serviceArea'}} : {}),
-      adminArea: {label, radiusKm, societyIds},
-      addedByAdmin: {by: reviewer.email, identityChecked: true, at: stamp()},
-      approvedAt: stamp(), approvedBy: reviewer.email, reviewReason: 'Added and approved by WashKrew admin.', reviewIssues: [], reviewedAt: stamp(), reviewedBy: reviewer.email,
-      createdAt: stamp(), updatedAt: stamp(),
-    });
-    tx.create(captainRef.collection('applicationReviews').doc(reviewId), {decision: 'approve', reason: 'Added and approved by WashKrew admin.', issues: [], societyIds, reviewer, addedByAdmin: true, identityReviewed: true, payoutReviewed: true, createdAt: stamp()});
-    tx.create(s.db.doc(`adminAdditions/${reviewId}`), {kind: 'captain', accountId: uid, employment, reviewer: reviewer.email, newAccount: !profile.exists, createdAt: stamp()});
-    tx.create(s.db.doc(`notifications/${reviewId}`), {recipientId: uid, role: 'captain', category: 'account', kind: 'applicationReview', title: 'You’re approved! Welcome to WashKrew',
-      body: employment === 'payroll' ? 'Open WashKrew Captain to see the jobs planned for you.' : 'Open WashKrew Captain, confirm your area and hours, and go online to get jobs near you.', read: false, createdAt: stamp()});
-    if (areaPolicy(cfg) && serviceArea) signal(tx, s);
+    const roles = u.roles ?? ['customer'];
+    tx.update(userRef, {roles: [...new Set([...roles, 'captain'])], captainName: name, ...(u.customerName === undefined && roles.includes('customer') ? {customerName: u.name ?? ''} : {}), updatedAt: stamp()});
+    writeCaptain(tx, s, uid, record, reviewer, reviewId, cfg);
+    tx.create(s.db.doc(`adminAdditions/${reviewId}`), {kind: 'captain', accountId: uid, employment, reviewer: reviewer.email, newAccount: false, createdAt: stamp()});
   });
-  return {id: uid, employment, areaSet: !!serviceArea || employment === 'payroll'};
+  return {id: uid, invited: false, employment, areaSet: !!serviceArea || employment === 'payroll'};
 }
+
+function writeCaptain(tx, s, uid, record, reviewer, reviewId, cfg) {
+  const ref = s.db.doc(`captains/${uid}`);
+  tx.set(ref, {...record, ...(record.serviceArea ? {serviceArea: {...record.serviceArea, updatedAt: stamp()}} : {}),
+    addedByAdmin: {...record.addedByAdmin, at: stamp()}, payoutReviewedAt: stamp(), approvedAt: stamp(), reviewedAt: stamp(), createdAt: stamp(), updatedAt: stamp()});
+  tx.create(ref.collection('applicationReviews').doc(reviewId), {decision: 'approve', reason: 'Added and approved by WashKrew admin.', issues: [], societyIds: record.societyIds, reviewer, addedByAdmin: true, identityReviewed: true, payoutReviewed: true, createdAt: stamp()});
+  tx.create(s.db.doc(`notifications/${reviewId}`), {recipientId: uid, role: 'captain', category: 'account', kind: 'applicationReview', title: 'You’re approved! Welcome to WashKrew',
+    body: record.employment === 'payroll' ? 'Open WashKrew Captain to see the jobs planned for you.' : 'Open WashKrew Captain, confirm your area and hours, and go online to get jobs near you.', read: false, createdAt: stamp()});
+  if (areaPolicy(cfg) && record.serviceArea) signal(tx, s);
+}
+
+/**
+ * Called inside registerAccount's transaction (reads already done by the caller): turns an
+ * admin invite into the signed-in person's records. Returns the invite's name, or ''.
+ */
+export function applyInvite(tx, s, {uid, role, invite, captainExists, cfg}) {
+  if (!invite?.exists) return '';
+  const v = invite.data();
+  tx.delete(invite.ref);
+  if (role === 'captain' && !captainExists && v.captain) writeCaptain(tx, s, uid, {...v.captain, phone: v.phone}, v.reviewer ?? {email: v.createdBy}, randomUUID(), cfg);
+  tx.create(s.db.doc(`adminAdditions/${randomUUID()}`), {kind: role, accountId: uid, inviteUsed: true, createdAt: stamp()});
+  return v.name ?? '';
+}
+export const inviteFor = (s, role, phone) => inviteRef(s, role, phone);

@@ -55,11 +55,19 @@ service firebase.storage {
           || (order(orderId).status == 'washing' && file.matches('after_[0-3]\\.jpg')));
       allow delete: if false;
     }
+    // 14 Dec 2026 (Aman): an approved admin (the Captain reviewer list) may upload a new Captain's
+    // Aadhaar, PAN, selfie and bank proof from Add Captain, only before that Captain record exists.
+    function reviewer() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com' && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in firestore.get(/databases/(default)/documents/privateConfig/captainReviewers).data.emails;
+    }
     match /kyc/{uid}/{file} {
       allow read: if signedIn() && uid == request.auth.uid;
-      allow create, update: if signedIn() && uid == request.auth.uid && activeRole('captain') && file.matches('(aadhaar|selfie|bank)\\.jpg') && photo()
+      allow create, update: if (signedIn() && uid == request.auth.uid && activeRole('captain') && file.matches('(aadhaar|selfie|bank)\\.jpg') && photo()
         && firestore.get(/databases/(default)/documents/captains/$(uid)).data.get('kycRetentionStatus', '') != 'purging'
-        && firestore.get(/databases/(default)/documents/captains/$(uid)).data.kycStatus in ['notSubmitted', 'changesRequested'];
+        && firestore.get(/databases/(default)/documents/captains/$(uid)).data.kycStatus in ['notSubmitted', 'changesRequested'])
+        || (file.matches('(aadhaar|pan|selfie|bank)\\.jpg') && photo() && reviewer()
+          && !firestore.exists(/databases/(default)/documents/captains/$(uid)));
       allow delete: if false;
     }
     match /{allPaths=**} { allow read, write: if false; }

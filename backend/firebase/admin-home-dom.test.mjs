@@ -48,12 +48,16 @@ test('Add Captain form checks the details before sending', () => {
   const base = {name: 'Ravi Kumar', phone: '98765 43210', employment: 'marketplace', societyIds: ['soc_phf'], radiusKm: '5', payoutMethod: 'upi', upi: 'ravi@okaxis', identityChecked: true};
   const ok = captainRequest(base);
   assert.deepEqual(ok.problems, []);
-  assert.deepEqual(ok.request, {name: 'Ravi Kumar', phone: '9876543210', employment: 'marketplace', societyIds: ['soc_phf'], radiusKm: 5, payout: {method: 'upi', upi: 'ravi@okaxis'}, identityChecked: true});
+  assert.deepEqual(ok.request, {name: 'Ravi Kumar', phone: '9876543210', employment: 'marketplace', societyIds: ['soc_phf'], areas: [], radiusKm: 5, payout: {method: 'upi', upi: 'ravi@okaxis'}, identityChecked: true});
   assert.equal(captainRequest({...base, employment: 'payroll'}).request.radiusKm, null);
   assert.deepEqual(captainRequest({...base, payoutMethod: 'bank', accountNumber: '1234 5678 9012', ifsc: 'HDFC0001234'}).request.payout, {method: 'bank', accountNumber: '123456789012', ifsc: 'HDFC0001234'});
-  assert.match(captainRequest({...base, phone: '123'}).problems[0], /10-digit/);
-  assert.match(captainRequest({...base, societyIds: [], areaLabel: ''}).problems[0], /area/);
-  assert.match(captainRequest({...base, identityChecked: false}).problems[0], /identity/);
+  assert.match(captainRequest({...base, phone: '123'}).problems[0].message, /10-digit/);
+  assert.match(captainRequest({...base, societyIds: [], areas: []}).problems[0].message, /area/);
+  assert.match(captainRequest({...base, identityChecked: false}).problems[0].message, /identity/);
+  // Every missing field is reported at once, so each can be marked red.
+  assert.deepEqual(captainRequest({employment: 'payroll', payoutMethod: 'upi'}).problems.map(p => p.field), ['name', 'phone', 'area', 'upi', 'identity']);
+  const many = captainRequest({...base, societyIds: [], areas: [{label: 'Kondapur'}, {label: 'Narsingi, Hyderabad', latitude: 17.39, longitude: 78.35, city: 'Hyderabad'}]});
+  assert.deepEqual(many.request.areas, [{label: 'Kondapur'}, {label: 'Narsingi, Hyderabad', latitude: 17.39, longitude: 78.35, city: 'Hyderabad'}]);
   assert.ok(validMobile('+91 98765 43210'));
 });
 
@@ -66,7 +70,10 @@ test('Add Captain and Add customer dialogs send the request and report back', as
   assert.ok(modal);
   const inputs = modal.querySelectorAll('input[type=text], input[type=tel]');
   inputs[0].value = 'Bala Singh'; inputs[1].value = '9000000001';
-  const area = modal.querySelector('.place-field input');
+  assert.ok(modal.querySelectorAll('.req').length >= 5, 'required fields are starred');
+  assert.equal(modal.querySelector('.place-city select').value, 'Hyderabad', 'the city starts as Hyderabad');
+  assert.equal(modal.querySelectorAll('.doc-tile input[type=file]').length, 4, 'Aadhaar, PAN, selfie and bank proof');
+  const area = modal.querySelector('.place-box input');
   area.value = 'Prest'; area.dispatchEvent(new dom.window.Event('input'));
   await new Promise(r => setTimeout(r, 350)); await settle();
   assert.ok(modal.querySelector('.place-option').textContent.includes('Prestige High Fields'), 'our society is suggested first');
@@ -74,14 +81,19 @@ test('Add Captain and Add customer dialogs send the request and report back', as
   assert.match(modal.querySelector('.picked-chips').textContent, /Prestige High Fields/);
   modal.querySelector('input[placeholder="name@bank"]').value = 'bala@okhdfc';
   modal.querySelector('form').dispatchEvent(new dom.window.Event('submit', {cancelable: true}));
-  assert.match(modal.querySelector('[role=status]').textContent, /identity/);
+  assert.match(modal.querySelector('[role=status]').textContent, /marked in red/);
+  assert.ok(modal.querySelector('.confirm-id').classList.contains('invalid'), 'the missing tick is marked red');
+  assert.match(modal.querySelector('.confirm-id .error-text').textContent, /identity/);
+  assert.equal(sent.length, 0);
   modal.querySelector('.confirm-id input').checked = true;
   modal.querySelector('form').dispatchEvent(new dom.window.Event('submit', {cancelable: true}));
   await settle();
-  assert.deepEqual(sent[0], ['createAdminCaptain', {name: 'Bala Singh', phone: '9000000001', employment: 'payroll', societyIds: ['soc_phf'], radiusKm: null, payout: {method: 'upi', upi: 'bala@okhdfc'}, identityChecked: true}]);
+  assert.deepEqual(sent[0], ['createAdminCaptain', {name: 'Bala Singh', phone: '9000000001', employment: 'payroll', societyIds: ['soc_phf'], areas: [], radiusKm: null, payout: {method: 'upi', upi: 'bala@okhdfc'}, identityChecked: true, documents: []}]);
   assert.equal(document.querySelector('.modal'), null, 'closes after saving');
   people.addCustomer();
   const c = document.querySelector('.modal');
+  c.querySelector('form').dispatchEvent(new dom.window.Event('submit', {cancelable: true}));
+  assert.equal(c.querySelectorAll('.invalid').length, 2, 'both empty fields are marked red');
   c.querySelector('input[type=text]').value = 'Meera Shah'; c.querySelector('input[type=tel]').value = '91234 56780';
   c.querySelector('form').dispatchEvent(new dom.window.Event('submit', {cancelable: true}));
   await settle();
@@ -102,4 +114,25 @@ test('the location box accepts typed text with Enter and never submits the form'
   assert.equal(submitted, 0);
   assert.doesNotMatch(f.el.textContent, /null/);
   form.remove();
+});
+
+test('Google is searched in the chosen city; the list looks like the app (Google Maps, Can’t find it?)', async () => {
+  const {placeField, cityQuery} = await import('../../apps/admin/public/place-field.mjs');
+  assert.equal(cityQuery('My Home Avatar', 'Hyderabad'), 'My Home Avatar, Hyderabad');
+  assert.equal(cityQuery('Gachibowli hyderabad', 'Hyderabad'), 'Gachibowli hyderabad');
+  const queries = [];
+  const f = placeField({call: async (n, d) => { queries.push(d.query); return {suggestions: [{placeId: 'p1', name: 'My Home Avatar', address: 'Narsingi, Hyderabad'}]}; },
+    saved: () => [{name: 'My Home Avali', area: 'Kokapet', city: 'Hyderabad', latitude: 17.4, longitude: 78.3}]});
+  document.body.append(f.el);
+  f.input.value = 'My Home'; f.input.dispatchEvent(new dom.window.Event('input'));
+  await new Promise(r => setTimeout(r, 350)); await settle();
+  assert.deepEqual(queries, ['My Home, Hyderabad']);
+  const text = f.el.querySelector('.place-list').textContent;
+  assert.match(text, /My Home Avali.*Used before/);
+  assert.match(text, /Google Maps/);
+  assert.match(text, /Can’t find it\?.*Use “My Home” as typed/);
+  f.el.querySelector('.place-city select').value = 'Pune'; f.el.querySelector('.place-city select').dispatchEvent(new dom.window.Event('change'));
+  await new Promise(r => setTimeout(r, 350)); await settle();
+  assert.equal(queries.at(-1), 'My Home, Pune');
+  f.el.remove();
 });
