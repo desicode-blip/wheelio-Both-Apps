@@ -1,0 +1,43 @@
+# GPT second review on every pull request.
+# What it can do: read the PR diff and post ONE comment (updated on each push).
+# What it cannot do: approve, merge, push, deploy, or touch Firebase.
+# Runs on GitHub's servers, never on anyone's laptop. Guide: docs/GPT-QA-SAFETY-NET.md
+name: GPT PR review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+    branches: [staging, dev, main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: gpt-pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # Skip drafts, PRs from forks (they never get secrets), and PRs labelled no-gpt.
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(github.event.pull_request.labels.*.name, 'no-gpt')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: tools/gpt-qa
+          persist-credentials: false
+      - name: Ask GPT for a second review
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GPT_QA_ENABLED: ${{ vars.GPT_QA_ENABLED }}
+          GPT_QA_ALLOW_PUBLIC: ${{ vars.GPT_QA_ALLOW_PUBLIC }}
+          GPT_QA_REVIEW_MODEL: ${{ vars.GPT_QA_REVIEW_MODEL }}
+          GPT_QA_REVIEW_EFFORT: ${{ vars.GPT_QA_REVIEW_EFFORT }}
+        run: node tools/gpt-qa/review-pr.mjs
