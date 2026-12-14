@@ -49,6 +49,8 @@ const unspin=el=>el.querySelector(':scope > .loader')?.remove();
 // 7 Dec 2026 (OP-PAYROLL): operating-model switch and payroll tools. See payroll-admin.mjs.
 const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace')}):null;
 // 13 Dec 2026 (Aman): Captains table and prices by area. Both follow the master switch.
+// 14 Dec 2026: declared before the portals below read it (a later declaration crashed the page and the sign-in button did nothing).
+let operatingModel='marketplace';
 const captainsPortal=typeof initCaptains==='function'&&$('captains-directory')?initCaptains({call:(n,d)=>call(n,d),message,root:$('captains-directory'),getModel:()=>operatingModel,onManage:c=>openCaptain(c.id)}):null;
 const areaPricing=typeof initAreaPricing==='function'&&$('area-pricing')?initAreaPricing({call:(n,d)=>call(n,d),message,toast,root:$('area-pricing'),getModel:()=>operatingModel,onSaved:()=>{if(operatingModel!=='payroll')loadVehiclePricing();}}):null;
 const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace'),getModel:()=>operatingModel}):null;
@@ -191,10 +193,9 @@ function accessSection(c){
 }
 // 10 Dec 2026 (Aman): one master switch on the home page. Marketplace and Payroll have
 // different customers, Captains and tools, so the menu and every list follow the mode.
-let operatingModel='marketplace';
 const MODEL_PAGES={marketplace:['customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['customers','captains','payroll','deletions','pricing']};
 function applyModel(m){
-  operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;
+  operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;try{localStorage.setItem('washkrew-admin-model',operatingModel);}catch{}
   const allowed=MODEL_PAGES[operatingModel];
   for(const a of document.querySelectorAll('.nav nav a'))a.hidden=!allowed.includes(a.dataset.page);
   let label=null,any=false;const finish=()=>{if(label)label.hidden=!any;};
@@ -232,8 +233,14 @@ onAuthStateChanged(auth,async user=>{
   payrollPortal?.hide();
   if(user){
     route();if($('model-switch'))$('model-switch').replaceChildren(spinner());
-    try{applyModel((await call('getPayrollOverview')).model);}catch(e){message(e.message||'The admin portal could not load.',true);return;}
-    await loadAll();
+    // 14 Dec 2026 (Aman: login felt slow): start every section at once using the last known
+    // business mode, then confirm the mode with the server and reload only if it changed.
+    let cached=null;try{cached=localStorage.getItem('washkrew-admin-model');}catch{}
+    const first=cached?(applyModel(cached),loadAll()):null;
+    let model;try{model=(await call('getPayrollOverview')).model;}catch(e){message(e.message||'The admin portal could not load.',true);return;}
+    try{localStorage.setItem('washkrew-admin-model',model==='payroll'?'payroll':'marketplace');}catch{}
+    if(first&&model===operatingModel){await first;return;}
+    applyModel(model);await loadAll();
   }else message('');
 });
 
