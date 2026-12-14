@@ -6,6 +6,7 @@ import {listCaptainDirectory} from './captain-directory.mjs';
 import * as payroll from './payroll.mjs';
 import {listAdminCustomers,getAdminCustomer} from './admin-customers.mjs';
 import {setCaptainAccess} from './captain-access.mjs';
+import {getAdminHome,createAdminCustomer,createAdminCaptain} from './admin-people.mjs';
 import {prepareRefundRequest,listRefundRequests,reviewRefundRequest} from './refund-requests.mjs';
 import {migrateLegacyValue,migrateAfterCommit} from './coupon-migration.mjs';
 import {couponValue} from './coupon-ledger.mjs';
@@ -71,6 +72,10 @@ export class WashKrewService {
   smartPlanPayrollDay(auth,data){return payroll.smartPlanPayrollDay(this,auth,data);}
   setCaptainAccess(auth,data){return setCaptainAccess(this,auth,data);}
   listAdminCustomers(auth,data){return listAdminCustomers(this,auth,data);}
+  // 14 Dec 2026 (Aman): admin Home page, Add customer (Marketplace) and Add Captain. See admin-people.mjs.
+  getAdminHome(auth,data){return getAdminHome(this,auth,data);}
+  createAdminCustomer(auth,data){return createAdminCustomer(this,auth,data);}
+  createAdminCaptain(auth,data){return createAdminCaptain(this,auth,data);}
   getAdminCustomer(auth,data){return getAdminCustomer(this,auth,data);}
   listPayrollBills(auth,data){return payroll.listPayrollBills(this,auth,data);}
   recordPayrollPayment(auth,data){return payroll.recordPayrollPayment(this,auth,data);}

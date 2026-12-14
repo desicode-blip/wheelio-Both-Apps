@@ -44,7 +44,7 @@ export function reminderText(template, {name, month, amountPaise, upiId, link}) 
 export const whatsappURL = (phone, text) => `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 
 export function initPayroll({call, message, root}) {
-  let overview = null, tab = 'planner', alertTimer = null, generation = 0;
+  let overview = null, tab = 'planner', alertTimer = null, generation = 0, pendingForm = false;
   const run = async (work, success) => {
     try { const r = await work(); if (success) message(success); return r; }
     catch (e) { message(e.message || 'This action could not be completed.', true); throw e; }
@@ -198,6 +198,8 @@ export function initPayroll({call, message, root}) {
     let list;
     try { list = (await call('listPayrollCustomers', {})).customers; }
     catch (e) { body.lastChild.textContent = e.message; return; }
+    // 14 Dec 2026: "Add customer" on Home opens the form here once the list has loaded.
+    if (pendingForm) { pendingForm = false; customerForm(body); return; }
     put(body, body.firstChild, list.length ? h('table', {className: 'grid'},
       h('thead', {}, h('tr', {}, ['Name', 'Flat', 'Vehicles', 'Days and time', 'Monthly', 'Status', ''].map(x => h('th', {}, x)))),
       h('tbody', {}, list.map(c => h('tr', {},
@@ -350,5 +352,12 @@ export function initPayroll({call, message, root}) {
         : h('p', {className: 'empty'}, 'No approved Captains yet. Approve one in Captain reviews first.')));
   }
 
-  return {show, hide};
+  // 14 Dec 2026 (Aman): Add customer from Home or the Customers page, in Payroll mode.
+  async function addCustomer() {
+    pendingForm = true; tab = 'customers';
+    if (!overview || root.hidden) await show(); else render();
+    root.scrollIntoView?.({block: 'start'});
+  }
+
+  return {show, hide, addCustomer};
 }

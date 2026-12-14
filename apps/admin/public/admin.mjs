@@ -7,6 +7,8 @@ import {initPayroll} from './payroll-admin.mjs';
 import {initCustomers} from './customers-admin.mjs';
 import {initCaptains} from './captains-admin.mjs';
 import {initAreaPricing} from './area-pricing-admin.mjs';
+import {initHome} from './home-admin.mjs';
+import {initPeople} from './people-admin.mjs';
 const $=id=>document.getElementById(id),app=initializeApp(config.firebase,'washkrew-admin'),auth=getAuth(app),functions=getFunctions(app,'asia-south1');
 if(config.emulator){
   if(!['localhost','127.0.0.1'].includes(location.hostname)||!config.firebase.projectId.startsWith('demo-'))throw Error('Emulator configuration is restricted to local demo projects.');
@@ -17,13 +19,13 @@ const base=config.emulator?'http://127.0.0.1:5001/'+config.firebase.projectId+'/
 // 14 Dec 2026 (Aman: login felt slow): wake the first server functions while the person is
 // still choosing a Google account, so they are not cold (2-3 s each) after sign-in. These
 // requests carry no sign-in and are refused by the server; they only start the functions.
-if(!config.emulator){for(const n of ['getPayrollOverview','listAdminCustomers','listCaptainDirectory','listCaptainApplications','listDeletionRequests'])fetch(base+n,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"data":{}}',keepalive:true}).catch(()=>{});}
+if(!config.emulator){for(const n of ['getPayrollOverview','getAdminHome','listAdminCustomers','listCaptainDirectory','listCaptainApplications','listDeletionRequests'])fetch(base+n,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"data":{}}',keepalive:true}).catch(()=>{});}
 const labels={underReview:'Awaiting review',notSubmitted:'Not submitted',changesRequested:'Corrections requested',approved:'Approved',deactivated:'Deactivated'};
 let deletionCursor=null,deletionGeneration=0;
 let generation=0,selection=0,cursor=null,selected=null,mode='test',busy=false,photoURLs=[];
 // 10 Dec 2026: actions that change things need a Google sign-in from the last 30 minutes.
 // Instead of a separate "Verify Google session" button, re-verify automatically when needed.
-const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel','saveAreaPricing','setCaptainAccess','setCaptainEmployment']);
+const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel','saveAreaPricing','setCaptainAccess','setCaptainEmployment','createAdminCustomer','createAdminCaptain']);
 async function reverify(){const u=auth.currentUser;if(!u)return;const provider=new GoogleAuthProvider();provider.setCustomParameters({login_hint:u.email??''});await reauthenticateWithPopup(u,provider);await u.getIdToken(true);}
 async function ensureFresh(){const u=auth.currentUser;if(!u?.getIdTokenResult)return;const t=await u.getIdTokenResult();if(Date.now()-Date.parse(t.authTime)>25*60000)await reverify();}
 let pendingCalls=0;
@@ -57,17 +59,26 @@ const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>cal
 let operatingModel='marketplace';
 const captainsPortal=typeof initCaptains==='function'&&$('captains-directory')?initCaptains({call:(n,d)=>call(n,d),message,root:$('captains-directory'),getModel:()=>operatingModel,onManage:c=>openCaptain(c.id)}):null;
 const areaPricing=typeof initAreaPricing==='function'&&$('area-pricing')?initAreaPricing({call:(n,d)=>call(n,d),message,toast,root:$('area-pricing'),getModel:()=>operatingModel,onSaved:()=>{if(operatingModel!=='payroll')loadVehiclePricing();}}):null;
-const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace'),getModel:()=>operatingModel}):null;
-// 10 Dec 2026 (Aman): side menu + one page at a time. #/customers is home.
-const PAGES=['customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];
+const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace'),getModel:()=>operatingModel,onAdd:()=>addCustomer()}):null;
+// 14 Dec 2026 (Aman): Home overview page, and adding customers and Captains from the portal.
+const menuCounts={};
+const homePortal=typeof initHome==='function'&&$('home-workspace')?initHome({call:(n,d)=>call(n,d),message,root:$('home-workspace'),switchRoot:$('model-switch'),getModel:()=>operatingModel,getCounts:()=>menuCounts,
+  onAddCustomer:()=>addCustomer(),onAddCaptain:()=>peoplePortal?.addCaptain(),onFind:()=>{location.hash='#/customers';setTimeout(()=>$('quick-phone')?.focus(),50);}}):null;
+const peoplePortal=typeof initPeople==='function'?initPeople({call:(n,d)=>call(n,d),toast,getModel:()=>operatingModel,getSocieties:()=>homePortal?.data?.societies??[],
+  onCustomerAdded:async r=>{location.hash='#/customers';homePortal?.load();await customersPortal?.search(r.phone);},
+  onCaptainAdded:async r=>{location.hash='#/captains';homePortal?.load();await loadList();openCaptain(r.id);}}):null;
+function addCustomer(){if(operatingModel==='payroll'){location.hash='#/payroll';payrollPortal?.addCustomer();}else peoplePortal?.addCustomer();}
+if($('add-captain'))$('add-captain').onclick=()=>peoplePortal?.addCaptain();
+// 10 Dec 2026 (Aman): side menu + one page at a time. 14 Dec: #/home is the overview page.
+const PAGES=['home','customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];
 function route(){
-  const page=PAGES.includes(location.hash.replace(/^#\/?/,''))?location.hash.replace(/^#\/?/,''):'customers';
+  const page=PAGES.includes(location.hash.replace(/^#\/?/,''))?location.hash.replace(/^#\/?/,''):'home';
   for(const p of document.querySelectorAll('.page'))p.hidden=p.dataset.page!==page;
   for(const a of document.querySelectorAll('.nav nav a'))a.setAttribute('aria-current',a.dataset.page===page?'page':'false');
-  customersPortal?.close?.();closeCaptain();menu(false);message('');globalThis.scrollTo?.(0,0);
+  customersPortal?.close?.();peoplePortal?.close();closeCaptain();menu(false);message('');globalThis.scrollTo?.(0,0);
 }
 function menu(open){$('nav')?.classList.toggle('open',open);if($('scrim'))$('scrim').hidden=!open;$('menu')?.setAttribute('aria-expanded',String(open));}
-function badge(name,n,more=false){const e=document.querySelector(`[data-count="${name}"]`);if(!e)return;e.textContent=n+(more?'+':'');e.hidden=!n;}
+function badge(name,n,more=false){menuCounts[name]=n;homePortal?.refreshAlerts();const e=document.querySelector(`[data-count="${name}"]`);if(!e)return;e.textContent=n+(more?'+':'');e.hidden=!n;}
 if($('menu')){$('menu').onclick=()=>menu(!$('nav').classList.contains('open'));$('scrim').onclick=()=>menu(false);}
 globalThis.addEventListener?.('hashchange',route);
 if($('quick-search'))$('quick-search').onsubmit=e=>{e.preventDefault();const v=$('quick-phone').value;if(!v.trim())return;if(location.hash!=='#/customers')location.hash='#/customers';customersPortal?.search(v);};
@@ -197,14 +208,14 @@ function accessSection(c){
 }
 // 10 Dec 2026 (Aman): one master switch on the home page. Marketplace and Payroll have
 // different customers, Captains and tools, so the menu and every list follow the mode.
-const MODEL_PAGES={marketplace:['customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['customers','captains','payroll','deletions','pricing']};
+const MODEL_PAGES={marketplace:['home','customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['home','customers','captains','payroll','deletions','pricing']};
 function applyModel(m){
   operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;try{localStorage.setItem('washkrew-admin-model',operatingModel);}catch{}
   const allowed=MODEL_PAGES[operatingModel];
   for(const a of document.querySelectorAll('.nav nav a'))a.hidden=!allowed.includes(a.dataset.page);
   let label=null,any=false;const finish=()=>{if(label)label.hidden=!any;};
   for(const e of document.querySelectorAll('.nav nav > *')){if(e.classList.contains('nav-label')){finish();label=e;any=false;}else if(!e.hidden)any=true;}finish();
-  const current=location.hash.replace(/^#\/?/,'');if(current&&!allowed.includes(current))location.hash='#/customers';
+  const current=location.hash.replace(/^#\/?/,'');if(current&&!allowed.includes(current))location.hash='#/home';
   renderModelSwitch();
 }
 function renderModelSwitch(){
@@ -218,20 +229,20 @@ function renderModelSwitch(){
       const yes=element('button','Switch to '+label,'primary'),no=element('button','Cancel'),list=element('ul');for(const t of changes)list.append(element('li',t));
       confirmBox.replaceChildren(element('strong','Switch the whole business to '+label+'?'),list,yes,no);confirmBox.hidden=false;
       no.onclick=()=>{confirmBox.hidden=true;};
-      yes.onclick=async()=>{yes.disabled=true;try{await call('setOperatingModel',{model:m});toast('Switched to '+label+'. Everything now shows '+label+' data.');payrollPortal?.hide();applyModel(m);await loadAll();}catch(e){yes.disabled=false;message(e.message||'Not switched.',true);}};
+      yes.onclick=async()=>{yes.disabled=true;try{await call('setOperatingModel',{model:m});toast('Switched to '+label+'. Everything now shows '+label+' data.');payrollPortal?.hide();homePortal?.reset();applyModel(m);await loadAll();}catch(e){yes.disabled=false;message(e.message||'Not switched.',true);}};
     };seg.append(b);
   }
   const text=element('div');text.append(element('small','Business mode'),element('strong',payroll?'Payroll: salaried Captains, planned jobs, monthly packages':'Marketplace: customers book in the app, nearby Captains take jobs'));
   root.replaceChildren(text,seg,confirmBox);root.className='model-card'+(payroll?' payroll':'');
 }
 async function loadAll(){
-  const jobs=[loadList(),customersPortal?.show(),loadDeletionRequests(),loadPricingPage()];
+  const jobs=[homePortal?.load(),loadList(),customersPortal?.show(),loadDeletionRequests(),loadPricingPage()];
   if(operatingModel==='payroll')jobs.push(payrollPortal?.show());
   else jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests());
   await Promise.allSettled(jobs);
 }
 onAuthStateChanged(auth,async user=>{
-  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();captainsPortal?.reset();if($('captain-drawer')){$('captain-drawer').hidden=true;$('captain-scrim').hidden=true;}if($('area-pricing'))$('area-pricing').replaceChildren();
+  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();captainsPortal?.reset();homePortal?.reset();peoplePortal?.close();for(const k in menuCounts)delete menuCounts[k];if($('captain-drawer')){$('captain-drawer').hidden=true;$('captain-scrim').hidden=true;}if($('area-pricing'))$('area-pricing').replaceChildren();
   reportGeneration++;reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('refund-workspace').hidden=true;$('refund-requests').replaceChildren();$('pricing-workspace').hidden=true;$('pricing-editor').replaceChildren();refundGeneration++;pricingGeneration++;
   $('identity-workspace').hidden=true;$('identity-checks').replaceChildren();$('deletion-workspace').hidden=true;$('deletion-requests').replaceChildren();deletionGeneration++;
   payrollPortal?.hide();

@@ -59,7 +59,7 @@ function service(withPayment = false, withMaps = false) {
       // Needs the Functions service account to have Service Account Token Creator on itself.
       async signedUrl(path,expires){const [url]=await getStorage().bucket().file(path).getSignedUrl({action:'read',expires});return url;},
     },
-    accounts:{deleteUser:uid=>getAuth().deleteUser(uid),findByPhone:phone=>getAuth().getUserByPhoneNumber(phone)},
+    accounts:{deleteUser:uid=>getAuth().deleteUser(uid),findByPhone:phone=>getAuth().getUserByPhoneNumber(phone),createByPhone:phoneNumber=>getAuth().createUser({phoneNumber})},
     maps:withMaps?new GoogleRoutes(mapsKey.value()):undefined,
     places:withMaps?new GooglePlaces(mapsKey.value()):undefined,
     photoChecks:new PrivatePhotoChecks(db),
@@ -110,6 +110,10 @@ export const listAdminCustomers = callable('listAdminCustomers');
 export const smartPlanPayrollDay = callable('smartPlanPayrollDay');
 export const setCaptainAccess = callable('setCaptainAccess');
 export const getAdminCustomer = callable('getAdminCustomer');
+// 14 Dec 2026 (Aman): admin Home page, Add customer and Add Captain.
+export const getAdminHome = callable('getAdminHome');
+export const createAdminCustomer = callable('createAdminCustomer');
+export const createAdminCaptain = callable('createAdminCaptain');
 export const listPayrollBills = callable('listPayrollBills');
 export const recordPayrollPayment = callable('recordPayrollPayment');
 export const markPayrollReminder = callable('markPayrollReminder');

@@ -8,8 +8,9 @@
   </section>
   <div id="shell" class="shell" hidden>
     <aside id="nav" class="nav" aria-label="Main menu">
-      <a class="brand" href="#/customers"><img src="logo.svg" alt="WashKrew" width="140" height="35"></a>
+      <a class="brand" href="#/home"><img src="logo.svg" alt="WashKrew" width="140" height="35"></a>
       <nav>
+        <a href="#/home" data-page="home"><span class="ico" aria-hidden="true">⌂</span>Home</a>
         <a href="#/customers" data-page="customers"><span class="ico" aria-hidden="true">⌕</span>Customers</a>
         <a href="#/captains" data-page="captains"><span class="ico" aria-hidden="true">✦</span>Captains<span class="count" data-count="captains" hidden></span></a>
         <a href="#/payroll" data-page="payroll"><span class="ico" aria-hidden="true">▦</span>Payroll &amp; planner</a>
@@ -32,11 +33,13 @@
       </header>
       <p id="message" role="status" aria-live="polite" hidden></p>
       <main>
-        <div class="page" data-page="customers"><section id="model-switch" class="model-card"></section><section id="customers-workspace"></section></div>
+        <!-- 14 Dec 2026 (Aman): Home is the overview page (GPT's layout): master switch, KPIs, today's jobs, alerts, quick actions. -->
+        <div class="page" data-page="home"><section id="home-workspace"><section id="model-switch" class="model-card"></section></section></div>
+        <div class="page" data-page="customers" hidden><section id="customers-workspace"></section></div>
         <div class="page" data-page="captains" hidden>
           <!-- 13 Dec 2026 (Aman): one searchable Captains table (GPT's layout), following the master switch. -->
           <section id="workspace" hidden>
-            <div class="page-head"><div><p class="eyebrow" id="captains-eyebrow">People &amp; coverage</p><h1>Captains</h1><p class="muted" id="captains-sub">Search, review and manage your Captains.</p></div><div class="tools"><button id="refresh">↻ Refresh</button></div></div>
+            <div class="page-head"><div><p class="eyebrow" id="captains-eyebrow">People &amp; coverage</p><h1>Captains</h1><p class="muted" id="captains-sub">Search, review and manage your Captains.</p></div><div class="tools"><button id="refresh">↻ Refresh</button><button id="add-captain" class="primary">+ Add Captain</button></div></div>
             <div id="captains-directory"></div>
           </section>
           <div class="scrim" id="captain-scrim" hidden></div>

@@ -19,7 +19,7 @@ const phoneText = p => { const d = String(p ?? '').replace(/\D/g, ''); return d.
 const waLink = p => 'https://wa.me/' + String(p ?? '').replace(/\D/g, '');
 const STATUS = {pendingPayment: 'Awaiting payment', paid: 'Booked', onTheWay: 'On the way', washing: 'Washing', photosReady: 'Photos sent', approved: 'Done', cancelled: 'Cancelled', disputed: 'Disputed', planned: 'Planned', missed: 'Missed'};
 
-export function initCustomers({call, message, root, getModel = () => null}) {
+export function initCustomers({call, message, root, getModel = () => null, onAdd = null}) {
   let mode = 'all', locality = '', phone = '', nameQuery = '', data = null, seq = 0, timer = null, drawer = null;
 
   async function load(extra = {}) {
@@ -136,7 +136,8 @@ export function initCustomers({call, message, root, getModel = () => null}) {
   function render() {
     const focused = document.activeElement?.id;
     root.replaceChildren(
-      h('div', {class: 'page-head'}, h('div', {}, h('h1', {}, 'Customers'), h('p', {class: 'muted'}, 'Find anyone who has registered, by phone number or locality.'))),
+      h('div', {class: 'page-head'}, h('div', {}, h('h1', {}, 'Customers'), h('p', {class: 'muted'}, 'Find anyone who has registered, by phone number or locality.')),
+        onAdd ? h('div', {class: 'tools'}, h('button', {type: 'button', class: 'primary', onclick: onAdd}, '+ Add customer')) : null),
       kpis(), controls(), results());
     if (focused === 'customer-phone') { const i = root.querySelector('#customer-phone'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }
   }
