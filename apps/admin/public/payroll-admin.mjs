@@ -5,6 +5,7 @@
 // The operating-model switch sits above the tabs; the tabs only show in Payroll mode.
 
 import {resolveAreaPrice} from './area-pricing-admin.mjs';
+import {placeField} from './place-field.mjs';
 
 const WEEKDAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [7, 'Sun']];
 const rupees = paise => '₹' + (paise / 100).toLocaleString('en-IN', {maximumFractionDigits: 2});
@@ -218,8 +219,11 @@ export function initPayroll({call, message, root}) {
       vehicles: [{plate: '', vehicleKind: 'car', parking: ''}], plan: {weekdays: [1, 3, 5], startHour: 7, endHour: 10, washKind: 'wetOutside'}, monthlyPricePaise: 99900, startDate: todayIST()};
     const input = (value, attrs = {}) => h('input', {type: 'text', value: value ?? '', ...attrs});
     const name = input(v.name, {maxlength: 80}), phone = input(v.phone.replace(/^\+91/, ''), {inputmode: 'tel', placeholder: '10-digit mobile'});
-    const society = h('select', {}, overview.societies.map(s => h('option', {value: s.id, selected: s.id === v.societyId}, s.name)), h('option', {value: '', selected: !v.societyId}, 'Other (type below)'));
-    const societyName = input(v.societyId ? '' : v.societyName, {placeholder: 'Society name, if not in the list'});
+    // 14 Dec 2026 (Aman): one location search everywhere: our societies and Google suggestions after
+    // 3 letters; Enter keeps a society name that is not in the list.
+    let chosen = {id: v.societyId || '', name: v.societyId ? (overview.societies.find(s => s.id === v.societyId)?.name ?? v.societyName) : v.societyName};
+    const society = placeField({call, label: 'Society', value: chosen.name, societies: () => overview.societies, text: p => p.name,
+      onType: t => { chosen = {id: '', name: t.trim()}; }, onPick: p => { chosen = p.kind === 'society' ? {id: p.societyId, name: p.name} : {id: '', name: p.name}; suggest(); }});
     const tower = input(v.tower), flat = input(v.flat), notes = h('textarea', {maxlength: 1000}, v.notes ?? '');
     const vehicleRows = h('div', {className: 'vehicles'});
     const addVehicle = (x = {plate: '', vehicleKind: 'car', parking: ''}) => {
@@ -239,7 +243,7 @@ export function initPayroll({call, message, root}) {
     price.addEventListener('input', () => { typed = true; });
     const suggest = () => {
       if (!pricing) return;
-      const place = overview.societies.find(x => x.id === society.value) ?? {city: 'Hyderabad'};
+      const place = overview.societies.find(x => x.id === chosen.id) ?? {city: 'Hyderabad'};
       const kinds = [...vehicleRows.children].map(r => r.children[1].value), each = kinds.map(k => k === 'car' ? 'sedan' : k);
       const parts = each.map(k => resolveAreaPrice(pricing.rules, place, k, pricing.vehicleTypes.find(t => t.kind === k)?.basePaise));
       if (!parts.length || parts.some(x => !Number.isInteger(x.pricePaise))) { hint.textContent = 'Set package prices under Pricing to fill this in automatically.'; return; }
@@ -247,11 +251,11 @@ export function initPayroll({call, message, root}) {
       hint.textContent = 'Suggested ₹' + (total / 100).toLocaleString('en-IN') + (from ? ' (' + (from.locality || from.city || from.state) + ' price)' : ' (default price)') + '.';
       if (!typed) price.value = String(total / 100);
     };
-    society.addEventListener('change', suggest); vehicleRows.addEventListener('change', suggest);
+    vehicleRows.addEventListener('change', suggest);
     call('getAreaPricing', {model: 'payroll'}).then(r => { pricing = r; suggest(); }).catch(() => {});
     const status = h('select', {}, [['active', 'Active'], ['paused', 'Paused (travel)'], ['stopped', 'Stopped']].map(([k, l]) => h('option', {value: k, selected: k === v.status}, l)));
     const save = h('button', {className: 'primary', onclick: async () => {
-      const data = {...(c ? {id: c.id} : {}), name: name.value, phone: phone.value, societyId: society.value || null, societyName: societyName.value, tower: tower.value, flat: flat.value, notes: notes.value,
+      const data = {...(c ? {id: c.id} : {}), name: name.value, phone: phone.value, societyId: chosen.id || null, societyName: chosen.name, tower: tower.value, flat: flat.value, notes: notes.value,
         vehicles: [...vehicleRows.children].map(r => ({plate: r.children[0].value, vehicleKind: r.children[1].value, parking: r.children[2].value})).filter(x => x.plate.trim()),
         plan: {weekdays: days.map(d => d.firstChild).filter(x => x.checked).map(x => +x.value), startHour: +start.value, endHour: +end.value, washKind: washKind.value},
         monthlyPricePaise: Math.round(Number(price.value) * 100), startDate: startDate.value, status: status.value};
@@ -259,7 +263,7 @@ export function initPayroll({call, message, root}) {
       customers(body);
     }}, c ? 'Save changes' : 'Add customer');
     put(body, h('div', {className: 'form'}, h('h3', {}, c ? 'Edit customer' : 'Add customer'),
-      h('div', {className: 'facts'}, field('Name', name), field('WhatsApp number', phone, 'Reminders and wash photos go to this number.'), field('Society', society), field('Other society', societyName), field('Tower', tower), field('Flat', flat)),
+      h('div', {className: 'facts'}, field('Name', name), field('WhatsApp number', phone, 'Reminders and wash photos go to this number.'), society.el, field('Tower', tower), field('Flat', flat)),
       h('h3', {}, 'Vehicles'), vehicleRows, h('button', {type: 'button', onclick: () => { addVehicle(); suggest(); }}, 'Add vehicle'),
       h('h3', {}, 'Monthly plan'), h('div', {className: 'days'}, days),
       h('div', {className: 'facts'}, field('From', start), field('To', end, 'The Captain should finish in this window. It still counts if done the same day.'), field('Wash', washKind), h('div', {}, field('Monthly package (₹, paid in advance)', price), hint), field('Start date', startDate), field('Status', status)),

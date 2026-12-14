@@ -165,7 +165,9 @@ export async function createAdminCaptain(s, auth, data = {}) {
   if (!label) fail('invalid-argument', 'Enter the Captain’s area.');
   const radiusKm = data.radiusKm ?? null;
   if (radiusKm !== null && (!Number.isInteger(radiusKm) || radiusKm < 1 || radiusKm > 10)) fail('invalid-argument', 'Choose a radius from 1 to 10 km.');
-  const centre = societies.map(x => x.location).find(validPosition);
+  // A place picked from Google suggestions gives an exact map centre; otherwise a mapped society's.
+  if (data.areaPlace !== undefined && data.areaPlace !== null && !validPosition(data.areaPlace)) fail('invalid-argument', 'Choose the area again from the suggestions.');
+  const centre = data.areaPlace ? {latitude: data.areaPlace.latitude, longitude: data.areaPlace.longitude} : societies.map(x => x.location).find(validPosition);
   const serviceArea = centre && radiusKm ? {center: {latitude: centre.latitude, longitude: centre.longitude}, radiusKm, label, geohash: geohashForLocation([centre.latitude, centre.longitude]), version: 1, updatedAt: stamp()} : null;
 
   const {uid} = await accountFor(s, phone);

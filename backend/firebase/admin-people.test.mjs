@@ -135,6 +135,15 @@ test('an area name alone is kept for the Captain to confirm on the map', async (
   assert.equal(r.areaSet, false);
 });
 
+test('a Google place picked for the area becomes the map centre', async () => {
+  const {s, db} = await setup();
+  const r = await createAdminCaptain(s, admin(), captainInput({societyIds: [], areaLabel: 'Kondapur, Hyderabad', areaPlace: {latitude: 17.46, longitude: 78.36}, radiusKm: 3}));
+  const c = (await db.doc(`captains/${r.id}`).get()).data();
+  assert.deepEqual(c.serviceArea.center, {latitude: 17.46, longitude: 78.36});
+  assert.equal(c.serviceArea.label, 'Kondapur, Hyderabad');
+  await assert.rejects(createAdminCaptain(s, admin(), captainInput({phone: '9000000009', areaPlace: {latitude: 'x'}})), /suggestions/);
+});
+
 test('Add Captain refuses missing checks, unknown societies and duplicate numbers', async () => {
   const {s} = await setup();
   await assert.rejects(createAdminCaptain(s, admin(), captainInput({identityChecked: false})), /checked this person/);

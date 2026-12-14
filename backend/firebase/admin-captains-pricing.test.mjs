@@ -91,6 +91,7 @@ test('area prices: add a locality price and save the payroll default package wit
     if (name === 'getAreaPricing') return data.model === 'payroll'
       ? {model: 'payroll', version: '7:1', unit: 'perMonth', vehicleTypes: [{kind: 'hatchback', name: 'Hatchback', basePaise: 99900}, {kind: 'sedan', name: 'Sedan', basePaise: null}], rules: [], places}
       : {model: 'marketplace', version: '9:2', unit: 'perWash', vehicleTypes: [{kind: 'hatchback', name: 'Hatchback', basePaise: 14900}], rules: [rules[1]], places};
+    if (name === 'searchPlaceSuggestions') return {suggestions: []};
     writes.push({name, data}); return {ok: true};
   };
   const toasts = [];
@@ -108,7 +109,12 @@ test('area prices: add a locality price and save the payroll default package wit
   const editor = root.querySelector('.area-editor'), [level] = editor.querySelectorAll('select');
   level.value = 'locality'; level.dispatchEvent(new dom.window.Event('change'));
   const inputs = editor.querySelectorAll('input');
-  inputs[2].value = 'Narsingi'; inputs[2].dispatchEvent(new dom.window.Event('change'));
+  // 14 Dec 2026: the locality box is the shared location search; picking a saved locality fills the city.
+  inputs[2].value = 'Nars'; inputs[2].dispatchEvent(new dom.window.Event('input'));
+  await new Promise(r => setTimeout(r, 350)); await settle();
+  const option = [...editor.querySelectorAll('.place-option')].find(o => o.textContent.includes('Narsingi'));
+  option.dispatchEvent(new dom.window.MouseEvent('mousedown', {bubbles: true})); await settle();
+  assert.equal(inputs[2].value, 'Narsingi');
   assert.equal(inputs[1].value, 'Hyderabad');
   inputs[3].value = '175';
   [...editor.querySelectorAll('button')].find(b => b.textContent === 'Add area price').click(); await settle();

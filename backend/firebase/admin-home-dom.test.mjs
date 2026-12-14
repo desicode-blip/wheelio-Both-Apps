@@ -59,14 +59,19 @@ test('Add Captain form checks the details before sending', () => {
 
 test('Add Captain and Add customer dialogs send the request and report back', async () => {
   const sent = [], added = [];
-  const people = initPeople({call: async (name, data) => { sent.push([name, data]); return {id: 'u1'}; }, toast: () => {}, getModel: () => 'payroll', getSocieties: () => home.societies,
+  const people = initPeople({call: async (name, data) => { if (name === 'searchPlaceSuggestions') return {suggestions: [{placeId: 'abcdef', name: 'Prestige High Fields Road', address: 'Gachibowli'}]}; sent.push([name, data]); return {id: 'u1'}; }, toast: () => {}, getModel: () => 'payroll', getSocieties: () => home.societies,
     onCustomerAdded: r => added.push(['customer', r]), onCaptainAdded: r => added.push(['captain', r])});
   people.addCaptain();
   const modal = document.querySelector('.modal');
   assert.ok(modal);
   const inputs = modal.querySelectorAll('input[type=text], input[type=tel]');
   inputs[0].value = 'Bala Singh'; inputs[1].value = '9000000001';
-  modal.querySelector('.chip').click();
+  const area = modal.querySelector('.place-field input');
+  area.value = 'Prest'; area.dispatchEvent(new dom.window.Event('input'));
+  await new Promise(r => setTimeout(r, 350)); await settle();
+  assert.ok(modal.querySelector('.place-option').textContent.includes('Prestige High Fields'), 'our society is suggested first');
+  modal.querySelector('.place-option').dispatchEvent(new dom.window.MouseEvent('mousedown', {bubbles: true})); await settle();
+  assert.match(modal.querySelector('.picked-chips').textContent, /Prestige High Fields/);
   modal.querySelector('input[placeholder="name@bank"]').value = 'bala@okhdfc';
   modal.querySelector('form').dispatchEvent(new dom.window.Event('submit', {cancelable: true}));
   assert.match(modal.querySelector('[role=status]').textContent, /identity/);
@@ -82,4 +87,19 @@ test('Add Captain and Add customer dialogs send the request and report back', as
   await settle();
   assert.deepEqual(sent[1], ['createAdminCustomer', {name: 'Meera Shah', phone: '9123456780'}]);
   assert.deepEqual(added.map(a => a[0]), ['captain', 'customer']);
+});
+
+test('the location box accepts typed text with Enter and never submits the form', async () => {
+  const {placeField} = await import('../../apps/admin/public/place-field.mjs');
+  const picks = [];
+  const f = placeField({call: async () => ({suggestions: []}), label: 'Area', onPick: p => picks.push(p)});
+  const form = document.createElement('form'); let submitted = 0;
+  form.addEventListener('submit', e => { e.preventDefault(); submitted++; }); form.append(f.el); document.body.append(form);
+  f.input.value = 'prestige High Fields';
+  f.input.dispatchEvent(new dom.window.KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+  await settle();
+  assert.deepEqual(picks.map(p => [p.kind, p.name]), [['typed', 'prestige High Fields']]);
+  assert.equal(submitted, 0);
+  assert.doesNotMatch(f.el.textContent, /null/);
+  form.remove();
 });

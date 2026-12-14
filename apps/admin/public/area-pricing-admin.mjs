@@ -14,6 +14,7 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 const rupees = p => Number.isInteger(p) ? '₹' + (p / 100).toLocaleString('en-IN', {maximumFractionDigits: 2}) : '—';
 const paise = v => { const t = String(v ?? '').trim().replace(/[₹,\s]/g, ''); if (!t) return null; return /^\d{1,6}(\.\d{1,2})?$/.test(t) ? Math.round(Number(t) * 100) : NaN; };
+import {placeField} from './place-field.mjs';
 const norm = v => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const LEVEL = {state: 'State', city: 'City', locality: 'Locality'};
 const ORDER = {state: 0, city: 1, locality: 2};
@@ -59,18 +60,18 @@ export function initAreaPricing({call, message, toast, root, getModel, onSaved =
   function editor(rule) {
     const r = rule ?? {level: 'city', state: data.places.states[0] ?? 'Telangana', city: '', locality: '', prices: {}};
     const level = h('select', {'aria-label': 'Area type'}, Object.entries(LEVEL).map(([v, t]) => h('option', {value: v, selected: v === r.level}, t)));
-    const listId = s => 'ap-' + s + '-' + Math.random().toString(36).slice(2, 7);
-    const dl = (id, values) => h('datalist', {id}, values.map(v => h('option', {value: v})));
-    const ids = {s: listId('s'), c: listId('c'), l: listId('l')};
-    const state = h('input', {type: 'text', value: r.state, list: ids.s, placeholder: 'e.g. Telangana', 'aria-label': 'State'});
-    const city = h('input', {type: 'text', value: r.city, list: ids.c, placeholder: 'e.g. Hyderabad', 'aria-label': 'City'});
-    const locality = h('input', {type: 'text', value: r.locality, list: ids.l, placeholder: 'e.g. Narsingi', 'aria-label': 'Locality'});
-    const cityWrap = h('label', {}, 'City', city), locWrap = h('label', {}, 'Locality', locality);
+    // 14 Dec 2026 (Aman): the same location search as everywhere: after 3 letters, places we
+    // already price and Google suggestions; Enter keeps what was typed. Picking fills the wider fields.
+    const known = list => () => list;
+    const state = placeField({call, label: 'State', value: r.state, placeholder: 'e.g. Telangana', localTag: 'Saved', text: p => p.kind === 'place' ? (p.state || p.name) : p.name,
+      societies: known(data.places.states.map(x => ({id: x, name: x, area: ''}))), onPick: p => { if (p.kind === 'place' && p.state) state.value = p.state; }});
+    const city = placeField({call, label: 'City', value: r.city, placeholder: 'e.g. Hyderabad', localTag: 'Saved', text: p => p.kind === 'place' ? (p.city || p.name) : p.name,
+      societies: known(data.places.cities.map(x => ({id: x.city, name: x.city, area: '', state: x.state}))), onPick: p => { if (p.state) state.value = p.state; }});
+    const locality = placeField({call, label: 'Locality', value: r.locality, placeholder: 'e.g. Narsingi', localTag: 'Saved', text: p => p.kind === 'place' ? (p.area || p.name) : p.name,
+      societies: known(data.places.localities.map(x => ({id: x.locality, name: x.locality, area: '', city: x.city, state: x.state}))), onPick: p => { if (p.city) city.value = p.city; if (p.state) state.value = p.state; }});
+    const cityWrap = city.el, locWrap = locality.el;
     const sync = () => { cityWrap.hidden = level.value === 'state'; locWrap.hidden = level.value !== 'locality'; };
     level.onchange = sync; sync();
-    // Picking a known locality or city fills the rest.
-    locality.addEventListener('change', () => { const m = data.places.localities.find(p => norm(p.locality) === norm(locality.value)); if (m) { if (!city.value) city.value = m.city; if (m.state && !state.value) state.value = m.state; } });
-    city.addEventListener('change', () => { const m = data.places.cities.find(p => norm(p.city) === norm(city.value)); if (m?.state) state.value = m.state; });
     const prices = data.vehicleTypes.map(v => ({kind: v.kind, input: h('input', {type: 'text', inputmode: 'decimal', value: Number.isInteger(r.prices?.[v.kind]) ? (r.prices[v.kind] / 100).toString() : '', placeholder: v.basePaise ? 'Base ' + rupees(v.basePaise) : 'Same as base', 'aria-label': v.name + ' price in rupees'})}));
     const unit = data.unit === 'perMonth' ? ' (₹ / month)' : ' (₹ / wash)';
     const saveBtn = h('button', {type: 'button', class: 'primary'}, rule ? 'Save changes' : 'Add area price'), cancel = h('button', {type: 'button'}, 'Cancel');
@@ -85,8 +86,7 @@ export function initAreaPricing({call, message, toast, root, getModel, onSaved =
       if (!ok) saveBtn.disabled = false;
     };
     return h('div', {class: 'area-editor'},
-      dl(ids.s, data.places.states), dl(ids.c, data.places.cities.map(p => p.city)), dl(ids.l, data.places.localities.map(p => p.locality)),
-      h('div', {class: 'price-grid'}, h('label', {}, 'Area type', level), h('label', {}, 'State', state), cityWrap, locWrap),
+      h('div', {class: 'price-grid place-grid'}, h('label', {}, 'Area type', level), state.el, cityWrap, locWrap),
       h('p', {class: 'muted'}, 'Leave a vehicle empty to use the city, state or base price for it.'),
       h('div', {class: 'price-grid'}, prices.map(({kind, input}) => h('label', {}, data.vehicleTypes.find(v => v.kind === kind).name + unit, input))),
       h('div', {class: 'actions'}, saveBtn, cancel));

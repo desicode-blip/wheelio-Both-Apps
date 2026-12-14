@@ -6,6 +6,7 @@
 //     this number and adds their address and car there. In Payroll mode, Add customer opens the
 //     existing offline-customer form (Payroll & planner > Payroll customers).
 // Server: createAdminCaptain / createAdminCustomer in functions/src/admin-people.mjs.
+import {placeField} from './place-field.mjs';
 const h = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -32,7 +33,8 @@ export function captainRequest(v) {
   if (v.payoutMethod === 'bank' && !/^\d{9,18}$/.test(String(v.accountNumber ?? '').replace(/\s/g, ''))) problems.push('Enter the bank account number (9 to 18 digits).');
   if (!v.identityChecked) problems.push('Tick that you have checked their identity.');
   const request = {name: (v.name ?? '').trim(), phone: tenDigits(v.phone), employment: v.employment, societyIds: v.societyIds ?? [],
-    ...((v.areaLabel ?? '').trim() ? {areaLabel: v.areaLabel.trim()} : {}), radiusKm: v.employment === 'payroll' || !v.radiusKm ? null : Number(v.radiusKm),
+    ...((v.areaLabel ?? '').trim() ? {areaLabel: v.areaLabel.trim()} : {}),
+    ...(Number.isFinite(v.areaPlace?.latitude) && Number.isFinite(v.areaPlace?.longitude) ? {areaPlace: {latitude: v.areaPlace.latitude, longitude: v.areaPlace.longitude}} : {}), radiusKm: v.employment === 'payroll' || !v.radiusKm ? null : Number(v.radiusKm),
     payout: v.payoutMethod === 'bank' ? {method: 'bank', accountNumber: String(v.accountNumber).replace(/\s/g, ''), ...(v.ifsc?.trim() ? {ifsc: v.ifsc.trim()} : {})} : {method: 'upi', upi: (v.upi ?? '').trim()},
     identityChecked: v.identityChecked === true};
   return {problems, request};
@@ -88,17 +90,27 @@ export function initPeople({call, toast, getModel, getSocieties, onCustomerAdded
     const emp = h('div', {class: 'mode-toggle small-toggle', role: 'group', 'aria-label': 'Employment'});
     const areaBox = h('div'), payBox = h('div');
     const status = h('p', {role: 'status', 'aria-live': 'polite'}), save = h('button', {type: 'submit', class: 'primary'}, 'Add and approve Captain');
-    const label = h('input', {type: 'text', maxlength: 120, autocomplete: 'off', placeholder: 'e.g. Gachibowli'});
+    // 14 Dec 2026 (Aman): one search box for the area, like the apps: after 3 letters it suggests
+    // our societies and Google places; Enter keeps exactly what was typed. Choices show as chips.
+    v.area = null;
     const radius = h('select', {'aria-label': 'Radius'}, h('option', {value: ''}, 'Captain chooses in the app'), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(k => h('option', {value: k}, `${k} km`)));
-    const chips = h('div', {class: 'chips'});
-    const paintChips = () => chips.replaceChildren(...(societies.length ? societies.map(x => h('button', {type: 'button', class: 'chip', 'aria-pressed': String(v.societyIds.includes(x.id)),
-      onclick: () => { v.societyIds = v.societyIds.includes(x.id) ? v.societyIds.filter(i => i !== x.id) : [...v.societyIds, x.id]; paintChips(); paintArea(); }}, x.name, x.area ? h('b', {}, x.area) : null))
-      : [h('p', {class: 'muted'}, 'No societies are set up. Type the area below.')]));
+    const chips = h('div', {class: 'chips picked-chips'});
+    const search = placeField({call, label: null, placeholder: 'Type 3 letters of a society or area', societies: () => societies,
+      onPick: p => {
+        if (p.kind === 'society') { if (!v.societyIds.includes(p.societyId)) v.societyIds = [...v.societyIds, p.societyId]; }
+        else v.area = {label: [p.name, p.area && p.area !== p.name ? p.area : null].filter(Boolean).join(', ').slice(0, 120), latitude: p.latitude, longitude: p.longitude};
+        search.clear(); paintChips(); paintArea(); search.input.focus();
+      }});
+    const paintChips = () => {
+      const remove = fn => e => { e.preventDefault(); fn(); paintChips(); paintArea(); };
+      chips.replaceChildren(...v.societyIds.map(id => { const x = societies.find(s => s.id === id); return h('span', {class: 'chip picked'}, x?.name ?? id, x?.area ? h('b', {}, x.area) : null, h('button', {type: 'button', 'aria-label': 'Remove ' + (x?.name ?? id), onclick: remove(() => { v.societyIds = v.societyIds.filter(i => i !== id); })}, '✕')); }),
+        ...(v.area ? [h('span', {class: 'chip picked area'}, v.area.label, h('b', {}, Number.isFinite(v.area.latitude) ? 'On map' : 'Typed'), h('button', {type: 'button', 'aria-label': 'Remove ' + v.area.label, onclick: remove(() => { v.area = null; })}, '✕'))] : []));
+      chips.hidden = !chips.children.length;
+    };
     const paintArea = () => {
-      const payroll = v.employment === 'payroll', mapped = v.societyIds.some(id => societies.find(x => x.id === id)?.mapped);
-      areaBox.replaceChildren(h('h3', {}, payroll ? 'Societies they work in' : 'Area'), chips,
-        field(payroll ? 'Or type the area' : (v.societyIds.length ? 'Area name (optional)' : 'Area name'), label),
-        payroll ? null : field('Radius around that place', radius, mapped ? 'Jobs within this distance of the chosen society reach them.' : 'They confirm the exact spot on the map in the Captain app before going online.'));
+      const payroll = v.employment === 'payroll', mapped = Number.isFinite(v.area?.latitude) || v.societyIds.some(id => societies.find(x => x.id === id)?.mapped);
+      areaBox.replaceChildren(...[h('h3', {}, payroll ? 'Societies or area they work in' : 'Area'), search.el, chips,
+        payroll ? null : h('label', {class: 'field'}, 'Radius around that place', radius, h('small', {}, mapped ? 'Jobs within this distance reach them.' : 'They confirm the exact spot on the map in the Captain app before going online.'))].filter(Boolean));
     };
     const paintEmp = () => emp.replaceChildren(...[['marketplace', 'Marketplace'], ['payroll', 'Payroll']].map(([k, t]) => h('button', {type: 'button', 'aria-pressed': String(v.employment === k), onclick: () => { v.employment = k; paintEmp(); paintArea(); }}, t)));
     const upi = h('input', {type: 'text', maxlength: 100, autocomplete: 'off', placeholder: 'name@bank'});
@@ -119,7 +131,7 @@ export function initPeople({call, toast, getModel, getSocieties, onCustomerAdded
     const wrap = dialog('Add Captain', 'Approved straight away. No application needed in the Captain app.', form);
     form.addEventListener('submit', e => {
       e.preventDefault();
-      const {problems, request} = captainRequest({...v, name: name.value, phone: phone.querySelector('input').value, areaLabel: label.value, radiusKm: radius.value,
+      const {problems, request} = captainRequest({...v, name: name.value, phone: phone.querySelector('input').value, areaLabel: v.area?.label ?? '', areaPlace: v.area, radiusKm: radius.value,
         upi: upi.value, accountNumber: account.value, ifsc: ifsc.value, identityChecked: checked.checked});
       if (problems.length) { status.className = 'error-text'; status.textContent = problems[0]; return; }
       submit(wrap, save, status, async () => {

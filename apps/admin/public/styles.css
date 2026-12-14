@@ -244,3 +244,17 @@ a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);fo
 .error-text{color:var(--red);font-weight:700}
 @media(max-width:1100px){.home-grid{grid-template-columns:1fr}}
 @media(max-width:600px){.quick-grid,.people-form .two{grid-template-columns:1fr}.modal{padding:18px}.home-kpi strong{font-size:22px}.kpi-sub{font-size:11px}}
+/* 14 Dec 2026 (Aman): one location search everywhere (societies + Google after 3 letters) */
+.place-field{display:block;min-width:0}.place-field>label{margin-bottom:6px}
+.place-box{position:relative}
+.place-box input{width:100%}
+.place-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:60;list-style:none;margin:0;padding:6px;background:white;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(16,24,40,.16);max-height:340px;overflow-y:auto}
+.place-option{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;cursor:pointer}
+.place-option:hover,.place-option.active{background:var(--blue-soft)}
+.place-option>span:nth-child(2){flex:1;min-width:0}.place-option strong,.place-option small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-ico{width:28px;height:28px;border-radius:8px;background:var(--canvas);display:grid;place-items:center;color:var(--muted);flex:none}
+.place-status{display:flex;align-items:center;gap:10px;padding:10px;color:var(--muted);font-size:14px}.place-status .spin{width:16px;height:16px;border-width:2px}
+.place-powered{padding:6px 10px 2px;font-size:11px;color:var(--muted);text-align:right}
+.place-note{display:block;margin-top:4px;font-weight:400}
+.picked-chips{margin:10px 0 4px}.chip.picked{padding-right:4px}.chip.picked button{min-height:26px;min-width:26px;padding:0;border-radius:50%;border:0;background:var(--canvas);font-size:12px}
+.place-grid{align-items:start}
