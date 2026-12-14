@@ -14,6 +14,10 @@ if(config.emulator){
 }
 await setPersistence(auth,browserSessionPersistence);
 const base=config.emulator?'http://127.0.0.1:5001/'+config.firebase.projectId+'/asia-south1/':'https://asia-south1-'+config.firebase.projectId+'.cloudfunctions.net/';
+// 14 Dec 2026 (Aman: login felt slow): wake the first server functions while the person is
+// still choosing a Google account, so they are not cold (2-3 s each) after sign-in. These
+// requests carry no sign-in and are refused by the server; they only start the functions.
+if(!config.emulator){for(const n of ['getPayrollOverview','listAdminCustomers','listCaptainDirectory','listCaptainApplications','listDeletionRequests'])fetch(base+n,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"data":{}}',keepalive:true}).catch(()=>{});}
 const labels={underReview:'Awaiting review',notSubmitted:'Not submitted',changesRequested:'Corrections requested',approved:'Approved',deactivated:'Deactivated'};
 let deletionCursor=null,deletionGeneration=0;
 let generation=0,selection=0,cursor=null,selected=null,mode='test',busy=false,photoURLs=[];
