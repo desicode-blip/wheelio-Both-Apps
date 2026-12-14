@@ -78,7 +78,7 @@ Consequence to remember: an invited Captain is **not** in the Captains list or p
 
 Copies the Customer app search screen: label "Society or building", placeholder "Search society or building", search icon, rows with an icon box, bold match, WashKrew societies first, "Used before" places, Google results under a "Google Maps" label, and a last row "Can't find it? Use "…" as typed". Starts after 3 letters; Enter accepts typed text and never submits the form. A **city** select (default **Hyderabad**, plus "Other city…") is appended to the Google query (`cityQuery`). Pricing uses it with `city: null` because it has its own State/City/Locality levels.
 
-`placeField({call, label, placeholder, hint, societies, saved, city, required, onPick, onType})` returns `{el, input, value, city, set(), clear()}`. Picks: `{kind:'society'|'place'|'typed', name, area, city, pincode, latitude, longitude, societyId?, saved?}`.
+`placeField({call, label, placeholder, hint, societies, saved, city, required, onPick, onType})` returns `{el, input, value (get/set), picked, city, clear()}`. Picks: `{kind:'society'|'place'|'typed', name, area, city, pincode, latitude, longitude, societyId?, saved?}`.
 
 ### 4.4 Required fields and red errors (`form-check.mjs`)
 
