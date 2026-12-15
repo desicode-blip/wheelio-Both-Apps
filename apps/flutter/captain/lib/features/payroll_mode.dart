@@ -48,17 +48,17 @@ extension PayrollCaptain on CaptainStore {
     return out;
   }
 
-  /// Opens WhatsApp with the customer's chat and the photo message ready.
-  Future<void> sendWhatsAppPhoto(WhatsAppPhotoPrompt p) async {
+  /// Opens WhatsApp with the customer's chat and the photo message ready. Returns the problem
+  /// to show on the card, or null when WhatsApp opened.
+  Future<String?> sendWhatsAppPhoto(WhatsAppPhotoPrompt p) async {
     try {
       final r = await live!.call('payrollPhotoLink', {'orderId': p.orderId, 'stage': p.stage});
       final opened = await Device.openWhatsApp(r['phone'] as String, r['text'] as String);
-      set(() {
-        whatsAppDismissed.add('${p.orderId}/${p.stage}');
-        if (!opened) toast = t('WhatsApp did not open. Is it installed?', 'WhatsApp नहीं खुला। क्या यह इंस्टॉल है?', 'WhatsApp తెరుచుకోలేదు. ఇన్‌స్టాల్ అయిందా?');
-      });
+      if (!opened) return t('WhatsApp did not open. Is it installed?', 'WhatsApp नहीं खुला। क्या यह इंस्टॉल है?', 'WhatsApp తెరుచుకోలేదు. ఇన్‌స్టాల్ అయిందా?');
+      set(() => whatsAppDismissed.add('${p.orderId}/${p.stage}'));
+      return null;
     } catch (e) {
-      set(() => toast = backendError(e));
+      return backendError(e);
     }
   }
 
@@ -85,30 +85,34 @@ class WhatsAppPhotoPrompt {
 
 const _whatsAppGreen = Color(0xFF16A34A);
 
-/// The green card above the bottom bar: "Send the before photo to Ravi".
+/// The green card "Send the before photo to Ravi". 15 Dec 2026 (Aman): it floated over every
+/// screen (the jobs list and the button that moves the job on). Now it sits inside that job's
+/// own step screen: the before photo on the washing screen, the after photo on the sending and
+/// done screens.
 class WhatsAppPhotoCard extends StatefulWidget {
-  const WhatsAppPhotoCard({super.key});
+  const WhatsAppPhotoCard({super.key, required this.orderId, required this.stage});
+  final String orderId, stage;
   @override
   State<WhatsAppPhotoCard> createState() => _WhatsAppPhotoCardState();
 }
 
 class _WhatsAppPhotoCardState extends State<WhatsAppPhotoCard> {
   bool sending = false;
+  String? error;
   @override
   Widget build(BuildContext context) {
-    final store = context.store, prompts = store.whatsAppPrompts;
-    if (prompts.isEmpty) return const SizedBox.shrink();
-    final p = prompts.first, before = p.stage == 'before';
-    return Positioned(
-      left: WSpace.gutterCaptain,
-      right: WSpace.gutterCaptain,
-      bottom: MediaQuery.paddingOf(context).bottom + 88,
+    final store = context.store;
+    if (!store.isLive || !store.payrollCaptain) return const SizedBox.shrink();
+    final p = store.whatsAppPrompts.where((x) => x.orderId == widget.orderId && x.stage == widget.stage).firstOrNull;
+    if (p == null) return const SizedBox.shrink();
+    final before = p.stage == 'before';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
       child: Material(
         type: MaterialType.transparency,
         child: Container(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          decoration: BoxDecoration(color: WColor.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: _whatsAppGreen, width: 2),
-            boxShadow: const [BoxShadow(color: Color(0x2622282D), blurRadius: 18, offset: Offset(0, 6))]),
+          decoration: BoxDecoration(color: WColor.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: _whatsAppGreen, width: 2)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
               const WIconView(WIcon.chat, size: 20, color: _whatsAppGreen),
@@ -122,11 +126,13 @@ class _WhatsAppPhotoCardState extends State<WhatsAppPhotoCard> {
             const SizedBox(height: 4),
             WText(store.t('WhatsApp opens with the message ready. Tap Send there.', 'WhatsApp मैसेज के साथ खुलेगा। वहाँ Send दबाएँ।', 'WhatsApp మెసేజ్‌తో తెరుచుకుంటుంది. అక్కడ Send నొక్కండి.'), WType.small, color: WColor.muted),
             const SizedBox(height: 10),
-            WButton(store.t('Open WhatsApp', 'WhatsApp खोलें', 'WhatsApp తెరవండి'), icon: WIcon.chat, kind: ButtonKind.success, loading: sending, onTap: () async {
-              setState(() => sending = true);
-              await store.sendWhatsAppPhoto(p);
-              if (mounted) setState(() => sending = false);
+            WButton(store.t('Open WhatsApp', 'WhatsApp खोलें', 'WhatsApp తెరవండి'), icon: WIcon.chat, kind: ButtonKind.success, loading: sending, onTap: sending ? null : () async {
+              setState(() { sending = true; error = null; });
+              final problem = await store.sendWhatsAppPhoto(p);
+              if (mounted) setState(() { sending = false; error = problem; });
             }),
+            // Shown right here, so a failed tap never looks like nothing happened.
+            if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: WText(error!, WType.small, color: WColor.destructive)),
           ]),
         ),
       ),

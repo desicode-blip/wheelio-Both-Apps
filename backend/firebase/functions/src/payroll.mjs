@@ -52,12 +52,17 @@ export const MODEL_FEATURES = {
     adminCustomers: true, monthlyUpiBilling: true, dayPlanner: true, missedJobSweep: true,
   },
 };
+// 15 Dec 2026 (Aman): late-minute penalties are LOCKED for now (not removed). No earning is
+// reduced for lateness (none ever was server-side: only the app's wording and this flag), and a
+// late job finished the same day costs nothing. To unlock exactly as before: set this to false
+// and config/operations.latePenalties = true (the Captain app reads that switch).
+export const LATE_PENALTIES_LOCKED = true;
 export function captainFeatures(employment) {
   const payroll = employment === 'payroll';
   return {
     jobOffers: !payroll,            // ring for nearby open jobs
     perJobEarnings: !payroll,       // rupees per wash in Money tab
-    latePenalties: !payroll,        // ₹1/min late, cancel fees
+    latePenalties: LATE_PENALTIES_LOCKED ? false : !payroll, // ₹1/min late (locked 15 Dec 2026)
     plannedJobs: payroll,           // jobs come from the admin day planner
     cantDoButton: payroll,          // "Can't do this job" hands it back for reassignment
     customerWhatsAppPhotos: payroll,// first before and first after photo go to the customer on WhatsApp

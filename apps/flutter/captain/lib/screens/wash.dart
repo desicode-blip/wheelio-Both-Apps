@@ -11,6 +11,7 @@ import 'package:washkrew_firebase/washkrew_firebase.dart';
 
 import '../data/store.dart';
 import '../data/evidence_uploads.dart';
+import '../features/payroll_mode.dart';
 import 'parts.dart';
 
 /// Before · Wash · After progress for a job.
@@ -548,8 +549,9 @@ class _WashingScreenState extends State<WashingScreen> {
             late ? WBadge(store.isLive?'Window ended':store.t('−₹6 so far', 'अब तक −₹6', 'ఇప్పటి వరకు −₹6'), tone: Tone.error, icon: WIcon.clock) : WBadge(store.t('On time', 'समय पर', 'సమయానికి'), tone: Tone.ok, icon: WIcon.check),
           ]),
         ),
+        WhatsAppPhotoCard(orderId: store.current.id, stage: 'before'),
         Padding(padding: const EdgeInsets.only(bottom: 22), child: BookingVisual(job: store.current)),
-        if (late)
+        if (late && store.latePenalties)
           WBanner(tone: Tone.wait, icon: WIcon.info, text: store.t('−₹1 for each late minute. Max ₹35 on this job.', 'हर लेट मिनट पर −₹1। इस काम पर ज़्यादा से ज़्यादा ₹35।', 'ప్రతి ఆలస్య నిమిషానికి −₹1. ఈ పనికి గరిష్టం ₹35.'))
         else ...[
           Padding(padding: const EdgeInsets.only(bottom: 8), child: WText(store.t('Steps', 'कदम', 'దశలు'), WType.label)),
@@ -661,6 +663,7 @@ class _UploadingScreenState extends State<UploadingScreen> {
       footer: WFooter(child: WButton(store.t('Next job', 'अगला काम', 'తదుపరి పని'), size: ButtonSize.captain, onTap: () => router.replace([R(N.jobDone, flag: store.lateWash)]))),
       children: [
         const SizedBox(height: 8),
+        WhatsAppPhotoCard(orderId: store.current.id, stage: 'after'),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: slot(0)), const SizedBox(width: 14), Expanded(child: slot(1))]),
         const SizedBox(height: 14),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: slot(2)), const SizedBox(width: 14), Expanded(child: slot(3))]),
@@ -714,6 +717,7 @@ class JobDoneScreen extends StatelessWidget {
           center: true,
         ),
         const SizedBox(height: 26),
+        WhatsAppPhotoCard(orderId: store.current.id, stage: 'after'),
         if (late)
           WKeyValueCard(rows: [
             (store.t('Pay', 'कमाई', 'చెల్లింపు'), Fmt.rupees(pay)),

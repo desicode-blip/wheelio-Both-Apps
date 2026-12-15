@@ -345,6 +345,10 @@ class CaptainStore extends ChangeNotifier {
   /// v2 (12 Nov, Aman): the handoff features are standard. `previewFeatures` (7 taps on
   /// Me) now only shows the review tools.
   bool get v2Features => liveConfig['v2Features'] != false;
+  /// 15 Dec 2026 (Aman): late-minute penalties are LOCKED, not removed. A job that runs a little
+  /// late but is done the same day costs the Captain nothing, and the app never mentions a late
+  /// fee. Admin turns them back on, exactly as before, with config/operations.latePenalties = true.
+  bool get latePenalties => !isLive || liveConfig['latePenalties'] == true;
 
   /// 13 Nov (Aman): referrals are "Coming soon" on live until the server runs them.
   bool get referralsLive => !isLive || liveConfig['referrals'] == true || previewUnlock;
@@ -954,7 +958,7 @@ class CaptainStore extends ChangeNotifier {
       WNotifKind.ownerCancelledEarly => t('It’s off your plan. Nothing to do.', 'यह आपके प्लान से हट गया। कुछ नहीं करना है।', 'ఇది మీ ప్లాన్ నుండి తీసేశాం. ఏమీ చేయనక్కర్లేదు.'),
       WNotifKind.gatePassReady => t('Show it at the gate for ${n.plate}.', '${n.plate} के लिए गेट पर दिखाएं।', '${n.plate} కోసం గేట్ వద్ద చూపించండి.'),
       WNotifKind.vehicleHelpAnswered => 'Open the job for the updated parking answer.',
-      WNotifKind.runningLate => t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.'),
+      WNotifKind.runningLate => latePenalties ? t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.') : t('Reach now and finish it today.', 'अभी पहुँचें और आज ही पूरा करें।', 'ఇప్పుడే చేరుకుని ఈరోజే పూర్తి చేయండి.'),
       WNotifKind.windowOpen => t('Its time window has started. The timer is on.', 'इसका समय शुरू हो गया है। टाइमर चालू है।', 'దీని సమయం మొదలైంది. టైమర్ ఆన్‌లో ఉంది.'),
       WNotifKind.finishSoon => t('You haven’t started yet. Go now to finish on time.', 'आपने अभी शुरू नहीं किया। समय पर पूरा करने के लिए अभी जाएं।', 'మీరు ఇంకా మొదలుపెట్టలేదు. సమయానికి పూర్తి చేయడానికి ఇప్పుడే వెళ్ళండి.'),
       WNotifKind.slotEnded => t('Tap I’m at the vehicle, or tell us in Help. Otherwise the job is cancelled.', '‘मैं गाड़ी के पास हूँ’ दबाएं या मदद में बताएं। नहीं तो काम रद्द होगा।',

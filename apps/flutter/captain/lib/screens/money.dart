@@ -139,7 +139,7 @@ class PayoutDetailScreen extends StatelessWidget {
         ),
         WKeyValueCard(rows: [
           (store.isLive?'${(payout!['earningIds'] as List).length} ${store.t('jobs','काम','పనులు')}':store.t('9 jobs', '9 काम', '9 పనులు'), store.isLive?Fmt.rupees((payout!['amount'] as num) / 100):'₹1,290'),
-          (store.isLive?store.t('Late (0 jobs)','देरी (0 काम)','ఆలస్యం (0 పనులు)'):store.t('Late (2 jobs)', 'देरी (2 काम)', 'ఆలస్యం (2 పనులు)'), store.isLive?'₹0':'−₹28'),
+          if (store.latePenalties) (store.isLive?store.t('Late (0 jobs)','देरी (0 काम)','ఆలస్యం (0 పనులు)'):store.t('Late (2 jobs)', 'देरी (2 काम)', 'ఆలస్యం (2 పనులు)'), store.isLive?'₹0':'−₹28'),
           (store.t('Total', 'कुल', 'మొత్తం'),store.isLive?Fmt.rupees((payout!['amount'] as num) / 100): '₹1,262'),
         ], boldLast: true),
         const SizedBox(height: 18),

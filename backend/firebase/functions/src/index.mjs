@@ -5,7 +5,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getAuth } from 'firebase-admin/auth';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { orderNotices, pushDelivery } from './notifications.mjs';
 import { getStorage } from 'firebase-admin/storage';
@@ -56,8 +56,18 @@ function service(withPayment = false, withMaps = false) {
       async read(path,generation){const [bytes]=await getStorage().bucket().file(path,{generation}).download();return bytes;},
       async deletePrefix(prefix) { await getStorage().bucket().deleteFiles({prefix}); },
       // OP-PAYROLL: a read-only link to one wash photo for the customer's WhatsApp message.
-      // Needs the Functions service account to have Service Account Token Creator on itself.
-      async signedUrl(path,expires){const [url]=await getStorage().bucket().file(path).getSignedUrl({action:'read',expires});return url;},
+      // A signed link needs Service Account Token Creator on the Functions account (not granted
+      // yet, so "Open WhatsApp" failed, 15 Dec 2026) and lasts at most 7 days. Otherwise the photo
+      // gets a Firebase download token: a long random link to that one photo only.
+      async signedUrl(path,expires){
+        const file=getStorage().bucket().file(path);
+        try{const [url]=await file.getSignedUrl({version:'v4',action:'read',expires:Math.min(expires,Date.now()+7*86400000-60000)});return url;}
+        catch(e){console.warn('signed photo link unavailable, using a download token',e?.message);}
+        const [meta]=await file.getMetadata();
+        let token=String(meta?.metadata?.firebaseStorageDownloadTokens??'').split(',').filter(Boolean)[0];
+        if(!token){token=randomUUID();await file.setMetadata({metadata:{firebaseStorageDownloadTokens:token}});}
+        return `https://firebasestorage.googleapis.com/v0/b/${file.bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+      },
     },
     accounts:{deleteUser:uid=>getAuth().deleteUser(uid),findByPhone:phone=>getAuth().getUserByPhoneNumber(phone),createByPhone:phoneNumber=>getAuth().createUser({phoneNumber})},
     maps:withMaps?new GoogleRoutes(mapsKey.value()):undefined,

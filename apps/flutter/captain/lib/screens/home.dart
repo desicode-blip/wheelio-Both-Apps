@@ -1002,7 +1002,7 @@ class _WindowTimerRow extends StatelessWidget {
             : phase.left <= 25 * 60
             ? store.t('Not started! Go now', 'शुरू नहीं किया! अभी जाएं', 'మొదలుపెట్టలేదు! ఇప్పుడే వెళ్ళండి')
             : store.t('Hurry up', 'जल्दी करें', 'త్వరపడండి'),
-      _PhaseKind.late => store.t('−₹1 every late minute', 'हर लेट मिनट −₹1', 'ప్రతి ఆలస్య నిమిషం −₹1'),
+      _PhaseKind.late => store.latePenalties ? store.t('−₹1 every late minute', 'हर लेट मिनट −₹1', 'ప్రతి ఆలస్య నిమిషం −₹1') : store.t('Late. Finish it today', 'लेट। आज ही पूरा करें', 'ఆలస్యం. ఈరోజే పూర్తి చేయండి'),
       _PhaseKind.none => '',
     };
     return Column(
@@ -2128,7 +2128,7 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
               tone: Tone.wait,
               icon: WIcon.clock,
               title: store.t('You’re late.', 'आप लेट हैं।', 'మీరు ఆలస్యం.'),
-              text: store.t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.'),
+              text: store.latePenalties ? store.t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.') : store.t('Reach now and finish it today.', 'अभी पहुँचें और आज ही पूरा करें।', 'ఇప్పుడే చేరుకుని ఈరోజే పూర్తి చేయండి.'),
             ),
           ),
         const SizedBox(height: 10),
