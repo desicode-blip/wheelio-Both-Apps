@@ -4,9 +4,13 @@
 //   - jobs sit at their exact time and length; overlapping jobs share the row side by side
 //   - every job on a calendar can be dragged again (to another time, Captain, or back to the list)
 //   - while a job is dragged over a calendar, a time marker follows the pointer and says exactly
-//     where it will land; resting ~1 s opens 15-minute slots (the hour under the pointer stays put,
-//     with a short animation), and the calendar goes back to hours when the job leaves or drops
-//   - each calendar scrolls by itself and keeps its place across refreshes
+//     where it will land; resting ~1 s splits ONLY the hour under the pointer into 15-minute slots
+//     (the reference stretches the whole day to ~4x, pushing evening hours far out of reach); the
+//     split follows the pointer to the next hour, and everything goes back to hours on leave/drop
+//   - dragging near the top or bottom edge scrolls the calendar, faster closer to the edge
+//   - the customer's asked-for window is shaded during a drag; if it is off screen, a chip at the
+//     edge says so, scrolls to it when the job is held on it, and takes a drop at the window start
+//   - each calendar keeps its place across refreshes
 // Pure helpers are exported for tests.
 
 export const BASE_MINUTE = 5 * 60;
@@ -53,108 +57,203 @@ export function layoutJobs(items, minutes = JOB_MINUTES, minVisual = 34) {
   return out;
 }
 
+/** Where minute m sits (px from the timeline top). zoom: null, 'all', or [from, to) minutes; k: 0..1 of the zoom. */
+export function yOf(m, zoom, k = 1) {
+  const base = (m - BASE_MINUTE) * HOUR_PX / 60, extra = (ZOOM_HOUR_PX - HOUR_PX) / 60 * k;
+  if (!zoom) return base;
+  if (zoom === 'all') return base + (m - BASE_MINUTE) * extra;
+  const [a, b] = zoom;
+  return base + Math.max(0, Math.min(m, b) - a) * extra;
+}
+/** The minute at y px (inverse of yOf). */
+export function minuteAt(y, zoom, k = 1) {
+  const slow = HOUR_PX / 60, fast = slow + (ZOOM_HOUR_PX - HOUR_PX) / 60 * k;
+  if (!zoom) return BASE_MINUTE + y / slow;
+  if (zoom === 'all') return BASE_MINUTE + y / fast;
+  const [a, b] = zoom, ya = yOf(a, zoom, k), yb = yOf(b, zoom, k);
+  if (y < ya) return BASE_MINUTE + y / slow;
+  if (y < yb) return a + (y - ya) / fast;
+  return b + (y - yb) / slow;
+}
+/** The drop minute at y: 15-minute steps inside the open zoom, whole hours elsewhere. Returns {minute, exact}. */
+export function snapAt(y, zoom, endMinute) {
+  const raw = minuteAt(y, zoom);
+  const exact = zoom === 'all' || (Array.isArray(zoom) && raw >= zoom[0] && raw < zoom[1]);
+  const step = exact ? 15 : 60;
+  const m = Math.max(BASE_MINUTE, Math.min(endMinute - step, raw));
+  return {minute: Math.floor(m / step) * step, exact};
+}
+
 /**
- * One Captain's calendar. Returns {scroller, collapse, restore}.
+ * One Captain's calendar. Returns {scroller, collapse, restore, setZoom}.
  *  h: element helper; jobs: [{job, start}] already planned for this Captain
  *  canDrop: false for a Captain on leave or paused (shown, but drops are refused)
- *  fixedZoom: the "15-minute view" button is on
+ *  fixedZoom: the "15-minute view" button is on (the whole day in 15-minute slots)
  *  renderCard(job, item): the card element (the lane positions it)
- *  previewMinute(hourStart): in the hourly view, the time a drop in that hour gets
+ *  previewMinute(hourStart): in the hourly part, the time a drop in that hour gets
  *  onDrop(ids, minute, exact): a drop; exact is true for a 15-minute slot
- *  onDragState(bool): drag started or ended over this lane
+ *  want(): the dragged job's customer window {start, end} in minutes, or null
  *  scroll: {get(), set(minuteAtTop)} remembers where this calendar was scrolled
  */
-export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderCard, previewMinute, onDrop, onZoomChange, scroll, ids}) {
-  const minutes = endMinute - BASE_MINUTE;
-  const timeline = h('div', {className: 'timeline', style: `--minutes:${minutes}`});
+export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderCard, previewMinute, onDrop, onZoomChange, scroll, ids, want = () => null}) {
+  const timeline = h('div', {className: 'timeline', style: `--minutes:${endMinute - BASE_MINUTE}`});
   const scroller = h('div', {className: 'timeline-scroll'}, timeline);
-  // Hour and quarter lines.
+  const chipUp = h('div', {className: 'want-chip up', hidden: true}, h('span', {}));
+  const chipDown = h('div', {className: 'want-chip down', hidden: true}, h('span', {}));
+  const wrap = h('div', {className: 'timeline-wrap'}, scroller, chipUp, chipDown);
+  const lines = [];
   for (let m = BASE_MINUTE; m < endMinute; m += 15) {
     const hour = m % 60 === 0;
-    timeline.append(h('div', {className: hour ? 'hour-line' : 'quarter-line', style: `--at:${m - BASE_MINUTE}`, dataset: {minute: String(m)}},
-      h('small', {}, hour ? label(m).replace(':00', '') : `:${String(m % 60).padStart(2, '0')}`)));
+    const el = h('div', {className: hour ? 'hour-line' : 'quarter-line', dataset: {minute: String(m)}},
+      h('small', {}, hour ? label(m).replace(':00', '') : `:${String(m % 60).padStart(2, '0')}`));
+    lines.push([m, el]); timeline.append(el);
   }
-  // Jobs at their time.
+  const band = h('div', {className: 'want-band', hidden: true}, h('small', {}));
+  timeline.prepend(band);
+  const cards = [];
   for (const it of layoutJobs(jobs)) {
     const card = renderCard(it.job, it);
     card.classList.add('cal-job');
     if (it.overlaps) card.classList.add('has-overlap');
-    card.style.cssText += `--at:${it.start - BASE_MINUTE};--len:${JOB_MINUTES};--col:${it.column};--cols:${it.columns}`;
-    timeline.append(card);
+    card.style.setProperty('--col', String(it.column)); card.style.setProperty('--cols', String(it.columns));
+    cards.push([it.start, card]); timeline.append(card);
   }
   const ghost = h('div', {className: 'drop-ghost', hidden: true}, h('span', {}));
   timeline.append(ghost);
 
-  const zoomed = () => fixedZoom || col.classList.contains('hover-zoom');
-  const pxPerMinute = () => (zoomed() ? ZOOM_HOUR_PX : HOUR_PX) / 60;
-  const topOf = () => timeline.getBoundingClientRect().top;
-  // Change the zoom while keeping the minute at screen height y under the pointer, through the
-  // whole animation (the timeline's scale changes smoothly, so the scroll follows it each frame).
-  function setZoom(on, y) {
-    if (col.classList.contains('hover-zoom') === on) return;
-    const box = scroller.getBoundingClientRect();
-    const anchorY = (y ?? box.top + box.height / 2) - box.top;
-    const before = pxPerMinute();
-    const minuteAt = (scroller.scrollTop + anchorY) / before;
-    col.classList.toggle('hover-zoom', on);
-    onZoomChange?.(on);
-    const start = performance.now(), from = before, to = pxPerMinute(), ms = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 0 : 220;
-    const step = now => {
-      const t = ms ? Math.min(1, (now - start) / ms) : 1, ease = 1 - Math.pow(1 - t, 3);
-      const scale = from + (to - from) * ease;
-      timeline.style.setProperty('--mh', `${scale}px`);
-      scroller.scrollTop = Math.max(0, minuteAt * scale - anchorY);
-      if (t < 1) frame(step); else timeline.style.removeProperty('--mh');
-    };
-    step(start);
+  // zoom: 'all' (button), [from, to) (the hour under a resting pointer), or null (hours).
+  let zoom = fixedZoom ? 'all' : null, k = 1, ghostAt = null, wanted = null, animId = 0;
+  const zoomed = () => !!zoom;
+  const px = n => `${Math.round(n * 100) / 100}px`;
+  function layout() {
+    const y = m => yOf(m, zoom, k);
+    timeline.style.height = px(y(endMinute));
+    for (const [m, el] of lines) {
+      el.style.top = px(y(m));
+      if (el.className.startsWith('quarter')) el.classList.toggle('open', zoom === 'all' || (Array.isArray(zoom) && m > zoom[0] && m < zoom[1]));
+    }
+    for (const [m, el] of cards) { el.style.top = px(y(m) + 1); el.style.height = px(Math.max(42, y(m + JOB_MINUTES) - y(m) - 2)); }
+    if (ghostAt != null) { ghost.style.top = px(y(ghostAt)); ghost.style.height = px(Math.max(28, y(ghostAt + 15) - y(ghostAt))); }
+    if (wanted) { band.style.top = px(y(wanted.start)); band.style.height = px(Math.max(8, y(wanted.end) - y(wanted.start))); }
   }
+  const topOf = () => timeline.getBoundingClientRect().top;
+  // Change the zoom while keeping the minute at screen height pointerY where it is, animated.
+  function setZoom(next, pointerY) {
+    if (fixedZoom) return;
+    const same = (a, b) => a === b || (Array.isArray(a) && Array.isArray(b) && a[0] === b[0]);
+    if (same(zoom, next)) return;
+    const box = scroller.getBoundingClientRect();
+    const anchorY = (pointerY ?? box.top + box.height / 2) - box.top;
+    const minute = minuteAt(scroller.scrollTop + anchorY, zoom, k);
+    const fromZoom = zoom, fromK = k, my = ++animId;
+    zoom = next; col.classList.toggle('hover-zoom', !!next); onZoomChange?.(!!next);
+    const ms = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 0 : 200, start = performance.now();
+    const step = () => {
+      const t = ms ? Math.min(1, (performance.now() - start) / ms) : 1, e = 1 - Math.pow(1 - t, 3);
+      // Opening grows the new hour from 0; closing shrinks the old one to 0; moving swaps at once.
+      if (next && !fromZoom) k = e; else if (!next && fromZoom) { zoom = t < 1 ? fromZoom : null; k = fromK * (1 - e); } else k = 1;
+      layout();
+      // While the edge auto-scroll runs, it owns the scroll position.
+      if (my === animId && !scrolling) scroller.scrollTop = Math.max(0, yOf(minute, zoom, k) - anchorY);
+      if (t < 1) frame(step); else { zoom = next; k = 1; layout(); }
+    };
+    step();
+  }
+  const hourZoom = m => { const a = Math.floor(m / 60) * 60; return [a, Math.min(a + 60, endMinute)]; };
 
-  let dwell = null, leaving = null, anchor = null;
-  const clearTimers = () => { clearTimeout(dwell); clearTimeout(leaving); dwell = leaving = null; anchor = null; };
-  const collapse = y => { clearTimers(); ghost.hidden = true; if (!fixedZoom) setZoom(false, y); };
-  const show = e => {
-    const offset = e.clientY - topOf();
-    const z = zoomed(), step = z ? 15 : 60;
-    let m = snapMinute(offset, pxPerMinute(), step, endMinute);
-    if (!z) m = previewMinute(m);
-    ghost.hidden = false;
-    ghost.style.setProperty('--at', String(m - BASE_MINUTE));
+  let dwell = null, leaving = null, anchor = null, scrolling = null, edgeSpeed = 0;
+  const stopScroll = () => { clearInterval(scrolling); scrolling = null; edgeSpeed = 0; };
+  const clearTimers = () => { clearTimeout(dwell); clearTimeout(leaving); dwell = leaving = null; anchor = null; stopScroll(); };
+  const hideWant = () => { wanted = null; band.hidden = chipUp.hidden = chipDown.hidden = true; };
+  const collapse = y => { clearTimers(); ghost.hidden = true; ghostAt = null; hideWant(); if (!fixedZoom) setZoom(null, y); };
+  // Edge auto-scroll keeps going while the pointer stays at the edge (dragover pauses when still).
+  const startScroll = speed => { animId++; edgeSpeed = speed; if (!scrolling) scrolling = setInterval(() => { scroller.scrollTop += edgeSpeed; refreshWant(); }, 16); };
+  function refreshWant() {
+    if (!wanted) return;
+    const top = scroller.scrollTop, bottom = top + scroller.clientHeight;
+    const y0 = yOf(wanted.start, zoom, k), y1 = yOf(wanted.end, zoom, k);
+    const text = `Customer asked ${label(wanted.start)} – ${label(wanted.end)}`;
+    band.hidden = false; band.firstChild.textContent = text;
+    chipUp.hidden = !(scroller.clientHeight && y1 <= top);
+    chipDown.hidden = !(scroller.clientHeight && y0 >= bottom);
+    chipUp.firstChild.textContent = '▲ ' + text; chipDown.firstChild.textContent = '▼ ' + text;
+  }
+  const show = (e, at) => {
+    const z = at ?? snapAt(e.clientY - topOf(), zoom, endMinute);
+    const m = z.exact ? z.minute : previewMinute(z.minute);
+    ghostAt = m; ghost.hidden = false;
     ghost.firstChild.textContent = canDrop ? `Drop at ${label(m)}` : 'Captain is not available';
     ghost.classList.toggle('refused', !canDrop);
-    return m;
+    layout();
   };
+  const startWant = () => { if (!wanted) { const w = want(); if (w && w.end > w.start) { wanted = w; layout(); } } refreshWant(); };
+  // A drop target must accept dragenter too, or Chromium stops sending dragover to it.
+  for (const el of [timeline, chipUp, chipDown]) el.addEventListener('dragenter', e => { e.preventDefault(); clearTimeout(leaving); leaving = null; });
   timeline.addEventListener('dragover', e => {
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = canDrop ? 'move' : 'none';
     clearTimeout(leaving); leaving = null;
-    // Near the top or bottom edge the calendar scrolls by itself, so any hour can be reached
-    // in one drag (the reference planner cannot do this). No zoom starts while it scrolls.
-    const box = scroller.getBoundingClientRect(), EDGE = 36;
-    const edge = box.height > 2 * EDGE ? (e.clientY < box.top + EDGE ? -1 : e.clientY > box.bottom - EDGE ? 1 : 0) : 0;
-    if (edge) { scroller.scrollTop += edge * (zoomed() ? 24 : 12); clearTimeout(dwell); dwell = null; anchor = null; }
-    show(e);
-    if (edge || !canDrop || zoomed()) return;
-    // Rest ~1 s in one place (moving more than 8 px restarts the wait) to open 15-minute slots.
+    startWant();
+    // Near the top or bottom edge the calendar scrolls by itself, faster closer to the edge.
+    // The split hour closes so the hours fly past at the normal scale.
+    const box = scroller.getBoundingClientRect(), EDGE = 48;
+    const into = box.height > 2 * EDGE ? (e.clientY < box.top + EDGE ? -(box.top + EDGE - e.clientY) : e.clientY > box.bottom - EDGE ? e.clientY - (box.bottom - EDGE) : 0) : 0;
+    if (into) {
+      clearTimeout(dwell); dwell = null; anchor = null;
+      if (Array.isArray(zoom)) setZoom(null, e.clientY);
+      startScroll(Math.sign(into) * Math.round(4 + 26 * Math.min(1, Math.abs(into) / EDGE)));
+      show(e); return;
+    }
+    stopScroll();
+    const at = snapAt(e.clientY - topOf(), zoom, endMinute);
+    // The open hour follows the pointer into the next hour (a few minutes past the edge, to avoid flicker).
+    if (Array.isArray(zoom)) {
+      const raw = minuteAt(e.clientY - topOf(), zoom, k);
+      if (raw < zoom[0] - 5 || raw >= zoom[1] + 5) setZoom(hourZoom(raw), e.clientY);
+    }
+    show(e, Array.isArray(zoom) ? snapAt(e.clientY - topOf(), zoom, endMinute) : at);
+    if (!canDrop || zoom) return;
+    // Rest ~1 s in one place (moving more than 8 px restarts the wait) to split that hour into 15 minutes.
     const moved = !anchor || Math.hypot(e.clientX - anchor.x, e.clientY - anchor.y) > 8;
     if (moved) {
       anchor = {x: e.clientX, y: e.clientY};
       clearTimeout(dwell);
-      dwell = setTimeout(() => { dwell = null; setZoom(true, anchor?.y); }, DWELL_MS);
+      dwell = setTimeout(() => { dwell = null; if (!anchor) return; setZoom(hourZoom(minuteAt(anchor.y - topOf(), zoom, k)), anchor.y); show({clientY: anchor.y}); }, DWELL_MS);
     }
   });
   timeline.addEventListener('dragleave', e => {
-    if (e.relatedTarget && timeline.contains(e.relatedTarget)) return;
+    if (e.relatedTarget && wrap.contains(e.relatedTarget)) return;
     clearTimeout(leaving);
     leaving = setTimeout(() => collapse(e.clientY), LEAVE_MS);
   });
   timeline.addEventListener('drop', e => {
     e.preventDefault();
-    const z = zoomed(), m = snapMinute(e.clientY - topOf(), pxPerMinute(), z ? 15 : 60, endMinute);
+    const at = snapAt(e.clientY - topOf(), zoom, endMinute);
     collapse(e.clientY);
     if (!canDrop) return;
-    onDrop(ids(e), m, z);
+    onDrop(ids(e), at.minute, at.exact);
   });
-  scroller.addEventListener('scroll', () => scroll.set(Math.round(BASE_MINUTE + scroller.scrollTop / pxPerMinute())), {passive: true});
-  const restore = () => { scroller.scrollTop = Math.max(0, (scroll.get() - BASE_MINUTE) * pxPerMinute()); };
-  return {scroller, collapse, restore, setZoom};
+  // The off-screen window chips: holding a job on one scrolls there; dropping on it plans the window start.
+  for (const [chip, dir] of [[chipUp, -1], [chipDown, 1]]) {
+    chip.addEventListener('dragover', e => {
+      e.preventDefault(); clearTimeout(leaving); leaving = null; clearTimeout(dwell); dwell = null;
+      if (e.dataTransfer) e.dataTransfer.dropEffect = canDrop ? 'move' : 'none';
+      if (wanted) {
+        const target = yOf(wanted.start, zoom, k) - 40, gap = target - scroller.scrollTop;
+        if ((dir > 0 && gap > 0) || (dir < 0 && gap < 0)) startScroll(dir * Math.min(40, Math.max(12, Math.abs(gap) / 8))); else stopScroll();
+      }
+    });
+    chip.addEventListener('dragleave', e => { if (e.relatedTarget && chip.contains(e.relatedTarget)) return; stopScroll(); if (e.relatedTarget && wrap.contains(e.relatedTarget)) return; clearTimeout(leaving); leaving = setTimeout(() => collapse(e.clientY), LEAVE_MS); });
+    chip.addEventListener('drop', e => {
+      e.preventDefault();
+      const w = wanted; collapse(e.clientY);
+      if (!canDrop || !w) return;
+      onDrop(ids(e), w.start, true);
+    });
+  }
+  scroller.addEventListener('scroll', () => { scroll.set(Math.round(minuteAt(scroller.scrollTop, zoom, k))); refreshWant(); }, {passive: true});
+  const restore = () => { scroller.scrollTop = Math.max(0, yOf(scroll.get(), zoom, k)); };
+  if (fixedZoom) col.classList.add('zoom');
+  layout();
+  return {scroller: wrap, collapse, restore, setZoom: (on, y) => setZoom(on ? (fixedZoom ? 'all' : hourZoom(minuteAt((y ?? 0) - topOf() + 0, zoom, k))) : null, y)};
 }

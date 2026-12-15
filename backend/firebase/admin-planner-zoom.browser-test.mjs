@@ -9,14 +9,17 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 
 const root = new URL('../../apps/admin/public/', import.meta.url);
-const page = `<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><main style="padding:16px"><section id="payroll-workspace"></section></main>
+const page = q => `<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><main style="padding:16px"><section id="payroll-workspace"></section></main>
 <script type="module">
 import {initPayroll} from './payroll-admin.mjs';
 const caps=['A','B','C'].map(x=>({id:'cap'+x,name:'Captain '+x,onLeave:false}));
 const jobs=[{id:'j1',status:'planned',captainId:null,customerName:'Ravi',plate:'A1',societyName:'PHF',startHour:7,endHour:12,washKind:'wetOutside'},
   {id:'j2',status:'onTheWay',captainId:'capA',plannedMinute:420,customerName:'Asha',plate:'B2',societyName:'PHF',startHour:7,endHour:9,washKind:'wetOutside'}];
+if(location.search.includes('evening'))jobs.push({id:'j3',status:'onTheWay',captainId:'capA',plannedMinute:480,customerName:'Shivaji',plate:'C3',societyName:'PHF',startHour:20,endHour:22,washKind:'wetOutside'});
 window.calls=[];
-const call=async (n,d)=>{window.calls.push({n,d});return n==='getPayrollDay'?{day:'2026-12-07',captains:caps,jobs}:n==='getPayrollOverview'?{model:'payroll',features:{},societies:[],settings:{workdayEndHour:23},captains:[]}:n==='listPayrollAlerts'?{alerts:[]}:{ok:true};};
+const call=async (n,d)=>{window.calls.push({n,d});
+  if(n==='assignPayrollJob'){const j=jobs.find(x=>x.id===d.orderId);Object.assign(j,{captainId:d.captainId,plannedMinute:d.plannedMinute,status:d.captainId?'onTheWay':'planned'});}
+  if(n==='getPayrollDay')return {day:'2026-12-07',captains:caps,jobs:jobs.map(j=>({...j}))};return n==='getPayrollDay'?{day:'2026-12-07',captains:caps,jobs}:n==='getPayrollOverview'?{model:'payroll',features:{},societies:[],settings:{workdayEndHour:23},captains:[]}:n==='listPayrollAlerts'?{alerts:[]}:{ok:true};};
 window.portal=initPayroll({call,message:()=>{},root:document.getElementById('payroll-workspace')});
 await window.portal.show();window.ready=true;
 </script></body></html>`;
@@ -24,7 +27,7 @@ await window.portal.show();window.ready=true;
 test('real drags: queue to calendar with 15-minute zoom, then drag the planned job again', async () => {
   const server = createServer(async (req, res) => {
     const path = req.url.split('?')[0];
-    if (path === '/planner-test.html') { res.setHeader('content-type', 'text/html'); return res.end(page); }
+    if (path === '/planner-test.html') { res.setHeader('content-type', 'text/html'); return res.end(page()); }
     try { const body = await readFile(new URL('.' + path, root)); res.setHeader('content-type', path.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(body); }
     catch { res.statusCode = 404; res.end(); }
   }).listen(0);
@@ -83,5 +86,88 @@ test('real drags: queue to calendar with 15-minute zoom, then drag the planned j
     saves = await p.evaluate(() => window.calls.filter(c => c.n === 'assignPayrollJob').map(c => c.d));
     assert.deepEqual(saves.at(-1), {orderId: 'j1', captainId: 'capB', plannedMinute: 540}, 'a planned job drags again');
     if (process.env.SHOT2) await p.screenshot({path: process.env.SHOT2});
+  } finally { await browser.close(); server.close(); }
+});
+
+// Aman's case (15 Dec, his screenshot): a job planned at 8 AM whose customer asked for 8-10 PM.
+// One drag 8 AM -> 8:15 PM (edge auto-scroll + split hour), then to 9:30 PM, then back to the list,
+// with the 30-second refresh landing in the middle of a drag.
+test('evening move in one drag, again, then back to the list, refresh mid-drag', async () => {
+  const server = createServer(async (req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/planner-test.html') { res.setHeader('content-type', 'text/html'); return res.end(page()); }
+    try { const body = await readFile(new URL('.' + path, root)); res.setHeader('content-type', path.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(body); }
+    catch { res.statusCode = 404; res.end(); }
+  }).listen(0);
+  const {chromium} = createRequire(import.meta.url)('playwright');
+  const browser = await chromium.launch();
+  try {
+    const p = await browser.newPage({viewport: {width: 1440, height: 1000}});
+    await p.clock.install();
+    await p.goto(`http://127.0.0.1:${server.address().port}/planner-test.html?evening`);
+    await p.clock.runFor(50);
+    await p.waitForFunction(() => window.ready && document.querySelector('.cal-job[data-id="j3"]'));
+    const lane = '.captain-col[data-captain="capA"]';
+    const saves = () => p.evaluate(() => window.calls.filter(c => c.n === 'assignPayrollJob').map(c => c.d));
+    const box = () => p.locator(lane + ' .timeline-scroll').boundingBox();
+    const lineY = m => p.evaluate(([sel, m]) => document.querySelector(`${sel} [data-minute="${m}"]`).getBoundingClientRect().top, [lane, m]);
+    const ghost = () => p.locator(lane + ' .drop-ghost').textContent();
+    // Hold the job at the bottom edge until 8 PM comes into view.
+    const scrollTo = async minute => {
+      for (let i = 0; i < 400; i++) {
+        const b = await box();
+        const y = await lineY(minute);
+        if (y > b.y + 80 && y < b.y + b.height - 80) return y;
+        const down = y >= b.y + b.height - 80;
+        await p.mouse.move(b.x + b.width * 0.7, down ? b.y + b.height - 20 - (i % 2) : b.y + 20 + (i % 2));
+        await p.clock.runFor(50);
+      }
+      throw new Error('could not scroll to ' + minute);
+    };
+    const restAt = async (x, y) => { for (let i = 0; i < 14; i++) { await p.mouse.move(x + (i % 2), y); await p.clock.runFor(100); } await p.clock.runFor(300); };
+
+    const card = await p.locator(lane + ' .cal-job[data-id="j3"]').boundingBox();
+    await p.mouse.move(card.x + card.width / 2, card.y + 12); await p.mouse.down();
+    await p.mouse.move(card.x + card.width / 2, card.y + 60, {steps: 6});
+    assert.ok(await p.locator(lane + ' .want-band').isVisible(), "the customer's window is shaded");
+    // The 30-second refresh lands mid-drag: the board is not replaced.
+    await p.evaluate(() => { window.marker = document.querySelector('.cal-job[data-id="j3"]'); });
+    await p.clock.runFor(31000);
+    assert.ok(await p.evaluate(() => window.marker.isConnected), 'refresh did not replace the board mid-drag');
+    const b = await box();
+    let y = await scrollTo(1200);
+    await restAt(b.x + b.width * 0.7, y + 3);
+    assert.ok(await p.locator(lane).evaluate(e => e.classList.contains('hover-zoom')), '8 PM split into 15 minutes');
+    const h = await p.locator(lane + ' .timeline').evaluate(e => e.getBoundingClientRect().height);
+    assert.ok(h < 18 * 80 + 200, 'only one hour opened, not the whole day (' + h + ' px)');
+    if (process.env.SHOT4) await p.screenshot({path: process.env.SHOT4});
+    y = await lineY(1215);
+    await p.mouse.move(b.x + b.width * 0.7, y + 6, {steps: 4});
+    assert.match(await ghost(), /Drop at 8:15 PM/);
+    await p.mouse.up(); await p.clock.runFor(400);
+    assert.deepEqual((await saves()).at(-1), {orderId: 'j3', captainId: 'capA', plannedMinute: 1215});
+    assert.ok(!(await p.locator(lane).evaluate(e => e.classList.contains('hover-zoom'))), 'back to hours');
+
+    // Again: 8:15 PM -> 9:30 PM.
+    await p.evaluate(sel => { const s = document.querySelector(sel + ' .timeline-scroll'); s.scrollTop = 1200 * 4 / 3 - 300 - 200; }, lane); await p.clock.runFor(50);
+    const c2 = await p.locator(lane + ' .cal-job[data-id="j3"]').boundingBox();
+    await p.mouse.move(c2.x + c2.width / 2, c2.y + 10); await p.mouse.down();
+    y = await lineY(1260);
+    await p.mouse.move(b.x + b.width * 0.7, y + 3, {steps: 8});
+    await restAt(b.x + b.width * 0.7, y + 3);
+    y = await lineY(1290);
+    await p.mouse.move(b.x + b.width * 0.7, y + 6, {steps: 4});
+    assert.match(await ghost(), /Drop at 9:30 PM/);
+    await p.mouse.up(); await p.clock.runFor(400);
+    assert.deepEqual((await saves()).at(-1), {orderId: 'j3', captainId: 'capA', plannedMinute: 1290});
+
+    // Back to the list.
+    const c3 = await p.locator(lane + ' .cal-job[data-id="j3"]').boundingBox();
+    const q = await p.locator('.unassigned').boundingBox();
+    await p.mouse.move(c3.x + c3.width / 2, c3.y + 10); await p.mouse.down();
+    await p.mouse.move(q.x + q.width / 2, q.y + 60, {steps: 12});
+    await p.mouse.up(); await p.clock.runFor(400);
+    assert.deepEqual((await saves()).at(-1), {orderId: 'j3', captainId: null, plannedMinute: null});
+    if (process.env.SHOT3) await p.screenshot({path: process.env.SHOT3});
   } finally { await browser.close(); server.close(); }
 });

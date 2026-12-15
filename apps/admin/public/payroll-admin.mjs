@@ -126,7 +126,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
   // through the rest). Hourly by default; a column zooms to 15-minute slots while a dragged job
   // hovers on it for a second, or for good with its "15-minute view" button.
   const MAX_SHOWN = 3;
-  let plannerShown = null, plannerZoom = new Set(), plannerDragging = false;
+  let plannerShown = null, plannerZoom = new Set(), plannerDragging = false, plannerDragIds = [];
   // Each Captain's calendar remembers the minute at its top across refreshes.
   const plannerScroll = new Map();
   // 15 Dec 2026 (Aman: "slows down", "must sync with the Captain app"): the planner loads the day
@@ -259,7 +259,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         h('span', {className: 'status'}, status.label), job.carriedFrom ? h('span', {className: 'status'}, 'Moved from yesterday') : null,
         // 15 Dec 2026: a booking the customer made and paid for in the app.
         job.source === 'app' ? h('span', {className: 'status s-info', title: 'Booked and paid in the Customer app'}, `App booking${job.pricePaise != null ? ' · ₹' + Math.round(job.pricePaise / 100) + ' paid' : ''}${job.planVisit ? ' · monthly plan' : ''}`) : null);
-      c.ondragstart = e => { e.stopPropagation(); plannerDragging = true; c.classList.add('dragging'); e.dataTransfer.setData('text/plain', job.id); };
+      c.ondragstart = e => { e.stopPropagation(); plannerDragging = true; plannerDragIds = [job.id]; c.classList.add('dragging'); e.dataTransfer.setData('text/plain', job.id); };
       c.ondragend = () => { c.classList.remove('dragging'); unzoom(); };
       // Keyboard and phone fallback for drag and drop.
       if (movable) {
@@ -277,7 +277,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         h('strong', {}, job.customerName ?? 'Customer'),
         h('small', {}, `${minuteLabel(at)} · ${job.plate ?? ''}${job.source === 'app' ? ' · App' : ''}`),
         h('small', {className: 'cal-status'}, movable ? status.label : '🔒 ' + status.label + ' · can’t move'));
-      c.ondragstart = e => { e.stopPropagation(); plannerDragging = true; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', job.id); };
+      c.ondragstart = e => { e.stopPropagation(); plannerDragging = true; plannerDragIds = [job.id]; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', job.id); };
       c.ondragend = () => { c.classList.remove('dragging'); unzoom(); };
       const open = () => jobDetails(job);
       c.onclick = open; c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
@@ -321,7 +321,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
           target && canTake(target) ? h('button', {className: 'small', onclick: async () => {
             await planMany(movable.map(j => [j, target.id, nextMinute(target.id, j.startHour)]));
           }}, `Give to ${target.name.split(' ')[0]}`) : null);
-        head.ondragstart = e => { plannerDragging = true; e.dataTransfer.setData('text/plain', movable.map(j => j.id).join(',')); };
+        head.ondragstart = e => { plannerDragging = true; plannerDragIds = movable.map(j => j.id); e.dataTransfer.setData('text/plain', movable.map(j => j.id).join(',')); };
         head.ondragend = unzoom;
         return h('div', {className: 'group'}, head, jobs.map(card));
       }));
@@ -354,6 +354,8 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         jobs: mine.map(j => ({job: j, start: Math.max(BASE_MINUTE, plannedAt(j) ?? j.startHour * 60)})),
         renderCard: job => calCard(job),
         previewMinute: hourStart => nextMinute(cap.id, hourStart / 60),
+        // The dragged job's customer window, shaded on the calendar while dragging.
+        want: () => { const j = day.jobs.find(x => x.id === plannerDragIds[0]); return j?.startHour != null && j?.endHour != null ? {start: j.startHour * 60, end: Math.min(j.endHour * 60, end * 60)} : null; },
         onZoomChange: on => { hint.textContent = on || fixed ? 'Snap: every 15 minutes' : 'Snap: every hour · rest 1 s to see 15 minutes'; },
         onDrop: async (dropped, minute, exact) => {
           const jobs = dropped.map(id => day.jobs.find(j => j.id === id)).filter(Boolean);
