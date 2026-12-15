@@ -80,7 +80,7 @@ void main() {
 
   testWidgets('the WhatsApp card names the customer and the photo', (t) async {
     final s = _payroll()..liveOrders['a'] = _order('a', 'washing', evidence: {'before_0': {'path': 'x'}});
-    await pump(t, s, const Stack(children: [Positioned.fill(child: SizedBox()), WhatsAppPhotoCard()]));
+    await pump(t, s, const WhatsAppPhotoCard(orderId: 'a', stage: 'before'));
     expect(find.text('Send the before photo to Ravi'), findsOneWidget);
     expect(find.text('Open WhatsApp'), findsOneWidget);
     await _shot(t, 'whatsapp_card');

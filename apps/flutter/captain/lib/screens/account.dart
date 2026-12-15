@@ -677,7 +677,8 @@ class WNoShowCancelledScreen extends StatelessWidget {
                 'మీరు సమయానికి చేరుకోలేదు, పని అప్‌డేట్ చేయలేదు. యజమానికి పూర్తి డబ్బు తిరిగి వచ్చింది.'),
             center: true),
         const SizedBox(height: 14),
-        Container(
+        // Locked with late penalties (15 Dec 2026). Fill in the amount before unlocking.
+        if (store.latePenalties) Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(color: Tone.error.background, borderRadius: BorderRadius.circular(14)),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

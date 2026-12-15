@@ -2112,11 +2112,11 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
               tone: Tone.error,
               icon: WIcon.warning,
               title: store.t('Slot is over.', 'समय खत्म।', 'సమయం ముగిసింది.'),
-              text: store.t(
+              text: store.latePenalties ? store.t(
                 'Tap I’m at the vehicle now, or tell us in Help. Otherwise the job is cancelled and a penalty applies.',
                 'अभी ‘मैं गाड़ी के पास हूँ’ दबाएं या मदद में बताएं। नहीं तो काम रद्द होगा और जुर्माना लगेगा।',
                 'ఇప్పుడే ‘నేను వాహనం దగ్గర ఉన్నాను’ నొక్కండి లేదా సహాయంలో చెప్పండి. లేదంటే పని రద్దు, జరిమానా.',
-              ),
+              ) : store.t('Tap I’m at the vehicle now and finish it today, or tell us in Help.', 'अभी ‘मैं गाड़ी के पास हूँ’ दबाएं और आज ही पूरा करें, या मदद में बताएं।', 'ఇప్పుడే ‘నేను వాహనం దగ్గర ఉన్నాను’ నొక్కి ఈరోజే పూర్తి చేయండి, లేదా సహాయంలో చెప్పండి.'),
               actionTitle: store.t('Get help', 'मदद लें', 'సహాయం పొందండి'),
               onAction: () => router.push(const R(N.helpFlow, topic: HelpTopic.job)),
             ),
