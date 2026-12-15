@@ -340,7 +340,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       };
       collapsers.push(collapse);
       if (canTake(cap)) {
-        col.addEventListener('dragover', e => { if (typeof e.clientY === 'number') pointerY = e.clientY; });
+        col.addEventListener('dragover', e => { if (typeof e.clientY === 'number') pointerY = e.clientY; }, {capture: true});
         col.addEventListener('dragenter', e => {
           if (typeof e.clientY === 'number') pointerY = e.clientY;
           clearTimeout(closing); closing = null;
