@@ -17,6 +17,7 @@ import {requireCaptainReviewer,CaptainReviewError} from './captain-review.mjs';
 const fail=(code,message)=>{throw new CaptainReviewError(code,message);};
 const version=s=>s?.updateTime?`${s.updateTime.seconds}:${s.updateTime.nanoseconds}`:'new';
 import {planTariff} from './monthly-plan.mjs';
+import {allVehicleTypes} from './vehicle-types.mjs';
 export const LEVELS=['locality','city','state'];
 export const PAYROLL_KINDS=[['hatchback','Hatchback'],['sedan','Sedan or compact SUV'],['suv','SUV or MUV'],['bike','Bike or scooter']];
 // Places usually carry a city but no state; these fill the state for common cities.
@@ -87,7 +88,7 @@ export async function getAreaPricing(s,auth,data){
   const cfg=ops.data()??{};
   if(model==='marketplace'){
     const rules=cfg.marketplaceAreaPrices??[];
-    return {model,version:version(ops),unit:'perWash',vehicleTypes:(cfg.vehicleTypes??[]).map(v=>({kind:v.kind,name:v.name,basePaise:v.pricePaise??null})),rules,places:await knownPlaces(s,cfg,rules)};
+    return {model,version:version(ops),unit:'perWash',vehicleTypes:allVehicleTypes(cfg).map(v=>({kind:v.kind,name:v.name,basePaise:v.pricePaise??null})),rules,places:await knownPlaces(s,cfg,rules)};
   }
   const p=pay.data()??{},rules=p.rules??[];
   // 14 Dec 2026: the app's monthly plan tariff, so Add customer can offer every package.
@@ -107,7 +108,7 @@ export async function saveAreaPricing(s,auth,data){
   await s.db.runTransaction(async tx=>{
     const snap=await tx.get(ref),cur=snap.data()??{};
     if(data.expectedVersion!==version(snap))fail('aborted','Prices changed in another window. Refresh and try again.');
-    const kinds=model==='marketplace'?(cur.vehicleTypes??[]).map(v=>v.kind):PAYROLL_KINDS.map(([k])=>k);
+    const kinds=model==='marketplace'?allVehicleTypes(cur).map(v=>v.kind):PAYROLL_KINDS.map(([k])=>k);
     let rules=[...(cur[field]??[])],patch;
     if(data.action==='base'){
       const base={};for(const [kind,paise] of Object.entries(data.base??{})){if(paise===null||paise==='')continue;if(!kinds.includes(kind)||!Number.isSafeInteger(paise)||paise<100||paise>10000000)fail('invalid-argument','Enter package prices from ₹1 to ₹1,00,000.');base[kind]=paise;}

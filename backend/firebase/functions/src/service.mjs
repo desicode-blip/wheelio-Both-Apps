@@ -34,6 +34,7 @@ import {bookingCareFields,offerCareFields,identifyVehicle,washTier,DEFAULT_WASH_
 import {monthlyPlan,planVisitOrders} from './monthly-plan.mjs';
 import {areaPolicy,hasArea,covers,resolveLocation,saveLocation,nearbyCaptains,saveCaptainArea,areaCapacity,areaLock,touchAreaLock,signal,dailyJobCounts,hasDailyCapacity} from './captain-area.mjs';
 import {createWalletTopup,captureWalletTopup,checkWalletTopup} from './wallet-topup.mjs';
+import {allVehicleTypes} from './vehicle-types.mjs';
 
 export class ServiceError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -302,7 +303,7 @@ export class WashKrewService {
       if (!config?.bookingsEnabled) fail('failed-precondition', 'Bookings are not open yet. Please try again once service starts.');
       const customerName=profile.data()?.customerName??profile.data()?.name;
       if (!profile.exists || !customerName) fail('failed-precondition', 'Save your name first.');
-      const baseType = config.vehicleTypes?.find(v => v.kind === vehicleKind && v.active !== false);
+      const baseType = allVehicleTypes(config).find(v => v.kind === vehicleKind && v.active !== false);
       // 14 Nov (Aman): a team test booking (privateConfig/testBookings.uids) skips payment and
       // may use Premium and monthly plans before they're switched on for customers. It is a
       // real order: Captains get the alert, accept, wash and upload photos as usual, but no
@@ -389,7 +390,7 @@ export class WashKrewService {
         aiPhotoConsent:{customer:{...aiChoice,recordedAt:Timestamp.fromMillis(this.now())}},
         ref: `WH-${bookingId.slice(0, 8).toUpperCase()}`, status: 'pendingPayment', paymentStatus: 'unpaid',
         ...(areaPolicy(config)?{coveragePolicy:'captainAreaV1',coverageLocation:{latitude:data.vehiclePosition.latitude,longitude:data.vehiclePosition.longitude}}:{}),
-        vehicleKind, vehicleName: type.name, plate, societyId, societyName: address?.name ?? society.name, area: address?.area ?? society.area, city: address?.city ?? society.city ?? 'Hyderabad',
+        vehicleKind, vehicleName: type.name, vehicleBaseKind: baseType?.baseKind ?? vehicleKind, plate, societyId, societyName: address?.name ?? society.name, area: address?.area ?? society.area, city: address?.city ?? society.city ?? 'Hyderabad',
         pincode: address?.pincode ?? society.pincode ?? '', manualAddress: !!address, addressKey: address ? data.addressKey : null,
         tower, floor, parking, note, washKind: data.washKind, day: data.day, startHour: window.startHour, endHour: window.endHour,
         vehiclePosition: validPosition(data.vehiclePosition) ? {latitude:data.vehiclePosition.latitude,longitude:data.vehiclePosition.longitude} : null,

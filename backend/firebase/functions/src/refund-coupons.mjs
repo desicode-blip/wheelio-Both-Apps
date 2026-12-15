@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {CouponError,normalizeCouponCode,couponValue,reserveCouponValue,completeCouponReservation} from './coupon-ledger.mjs';
 import {areaPrice} from './area-pricing.mjs';
 import {resolveLocation} from './captain-area.mjs';
+import {allVehicleTypes} from './vehicle-types.mjs';
 const fail=(code,message)=>{throw new CouponError(code,message);};
 export const couponId=code=>createHash('sha256').update(normalizeCouponCode(code)).digest('hex');
 async function requireCustomer(s,auth){
@@ -20,7 +21,7 @@ export async function previewCoupon(s,auth,data){
  const [doc,cfg]=await Promise.all([s.db.doc('coupons/'+couponId(code)).get(),s.db.doc('config/operations').get()]);
  const o=doc.data(),config=cfg.data();
  if(!o||o.customerId!==uid||o.paymentMode!==config?.paymentMode)fail('not-found','This coupon is unavailable for your account.');
- const listed=config.vehicleTypes?.find(v=>v.kind===data.vehicleKind&&v.active!==false);
+ const listed=allVehicleTypes(config).find(v=>v.kind===data.vehicleKind&&v.active!==false);
  // 13 Dec 2026: the same area price createBooking charges (areaPricing apps only).
  const place=listed&&data.areaPricing===true&&typeof data.societyId==='string'?await resolveLocation(s,config,data.societyId):null;
  const local=place?areaPrice(config.marketplaceAreaPrices,place,listed.kind,listed.pricePaise):null;

@@ -295,3 +295,6 @@ a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);fo
 .invalid .place-city select,.invalid .place-city input{border-color:var(--line)!important;background:white!important;box-shadow:none!important}
 /* 15 Dec 2026: "new version ready" bar */
 .update-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:60;display:flex;gap:14px;align-items:center;background:#111827;color:#fff;padding:10px 12px 10px 18px;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.25);font-weight:600}
+
+/* 15 Dec 2026: price grid */
+.grid-scroll{overflow-x:auto}.price-grid input.price-in{width:84px;min-height:40px}.price-grid td:first-child input{width:150px}.price-grid .col-split{border-left:2px solid var(--line)}.switch-row{display:flex;gap:24px;flex-wrap:wrap;margin:4px 0 12px}

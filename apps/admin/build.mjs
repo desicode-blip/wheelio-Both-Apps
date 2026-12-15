@@ -13,10 +13,10 @@ export async function buildAdmin(config,output,source='apps/admin/public'){
   await writeFile(join(output,'config.mjs'),'export const config='+JSON.stringify({firebase,emulator,host:emulator?'127.0.0.1':null})+';\n');
   // Old browsers may still hold the previous one-hour static asset cache.
   // Version the whole local module graph and stylesheet as one deployment.
-  const names=['admin.mjs','review-form.mjs','config.mjs','styles.css','payroll-admin.mjs',...(source==='apps/admin/public'?['customers-admin.mjs','captains-admin.mjs','area-pricing-admin.mjs']:[])];
+  const names=['admin.mjs','review-form.mjs','config.mjs','styles.css','payroll-admin.mjs',...(source==='apps/admin/public'?['customers-admin.mjs','captains-admin.mjs','area-pricing-admin.mjs','price-grid-admin.mjs','home-admin.mjs']:[])];
   const sources=await Promise.all(names.map(name=>readFile(join(output,name),'utf8')));
   const hash=createHash('sha256').update(JSON.stringify(sources)).digest('hex').slice(0,16);
-  const script=sources[0].replace("'./config.mjs'",`'./config.mjs?v=${hash}'`).replace("'./review-form.mjs'",`'./review-form.mjs?v=${hash}'`).replace("'./payroll-admin.mjs'",`'./payroll-admin.mjs?v=${hash}'`).replace("'./customers-admin.mjs'",`'./customers-admin.mjs?v=${hash}'`).replace("'./captains-admin.mjs'",`'./captains-admin.mjs?v=${hash}'`).replace("'./area-pricing-admin.mjs'",`'./area-pricing-admin.mjs?v=${hash}'`);
+  const script=sources[0].replace("'./config.mjs'",`'./config.mjs?v=${hash}'`).replace("'./review-form.mjs'",`'./review-form.mjs?v=${hash}'`).replace("'./payroll-admin.mjs'",`'./payroll-admin.mjs?v=${hash}'`).replace("'./customers-admin.mjs'",`'./customers-admin.mjs?v=${hash}'`).replace("'./captains-admin.mjs'",`'./captains-admin.mjs?v=${hash}'`).replace("'./area-pricing-admin.mjs'",`'./area-pricing-admin.mjs?v=${hash}'`).replace("'./price-grid-admin.mjs'",`'./price-grid-admin.mjs?v=${hash}'`).replace("'./home-admin.mjs'",`'./home-admin.mjs?v=${hash}'`);
   await writeFile(join(output,'admin.mjs'),script);
   // 13 Dec 2026: payroll-admin.mjs imports the area price helper; version that import too.
   const payroll=sources[4].replace("'./area-pricing-admin.mjs'",`'./area-pricing-admin.mjs?v=${hash}'`);

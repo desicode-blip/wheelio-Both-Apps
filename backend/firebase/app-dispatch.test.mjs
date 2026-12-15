@@ -45,9 +45,9 @@ beforeEach(async()=>{
   // team1 is on WashKrew payroll, and does not need to be Online.
   await db.doc('captains/team1').update({employment:'payroll',online:false});
 });
-async function book(requestId){
+async function book(requestId,extra={}){
   const r=await service.checkAddress(customer,{name:'QA home '+requestId,area:'QA area',city:'Hyderabad',pincode:'500001',location:center});
-  const b=await service.createBooking(customer,{...input(requestId),societyId:r.society.id,vehiclePosition:center}),c=await service.checkout(customer,b);
+  const b=await service.createBooking(customer,{...input(requestId),societyId:r.society.id,vehiclePosition:center,...extra}),c=await service.checkout(customer,b);
   const payment={id:'pay_'+requestId,order_id:c.orderId,amount:c.amount,currency:'INR',status:'captured'};
   provider.payments.set(payment.id,payment);await service.capturePayment(payment);
   // The orders trigger runs dispatch when a booking becomes "searching".
@@ -110,4 +110,28 @@ test('admin sees app bookings on the planner, can send one to the marketplace an
   assert.equal((await order(id)).captainId,'team1');
   const home=await service.getAdminHome(admin(),{});
   assert.ok(home.jobs.some(j=>j.id===id&&j.source==='app'));
+});
+
+test('price grid: the app prices per vehicle, monthly and Premium switches, and a new category customers can book',async()=>{
+  const g=await service.getVehiclePricing(admin(),{});
+  const hatch=g.grid.find(v=>v.kind==='hatchback'),bike=g.grid.find(v=>v.kind==='bike');
+  assert.equal(hatch.oneTime.basic,config.vehicleTypes.find(v=>v.kind==='hatchback').pricePaise/100);
+  assert.deepEqual([hatch.oneTime.premium,hatch.oneTime.extraPremium,bike.oneTime.premium],[392,492,199]);
+  assert.deepEqual(hatch.monthly,{base:199,perDay:106,levelPerDay:72});
+  const vehicles=[...g.grid,{name:'Luxury car',baseKind:'suv',minutes:30,active:true,oneTime:{basic:299,premium:449,extraPremium:599},monthly:{base:299,perDay:150,levelPerDay:90}}];
+  await service.updateVehiclePricing(admin(),{expectedVersion:g.version,vehicles,monthlyPlans:true,washTiers:true});
+  const cfg=(await db.doc('config/operations').get()).data();
+  assert.equal(cfg.vehicleTypes.length,config.vehicleTypes.length,'the original list is unchanged for older app builds');
+  assert.equal(cfg.extraVehicleTypes.length,1);assert.equal(cfg.extraVehicleTypes[0].kind,'luxury_car');
+  assert.equal(cfg.monthlyPlans,true);assert.equal(cfg.washTiers,true);
+  assert.equal(cfg.washPrices.luxury_car.premium.exterior,449);
+  assert.deepEqual(cfg.monthlyPlanPricing.car,cfg.monthlyPlanPricing.hatchback);
+  const id=await book('luxury',{vehicleKind:'luxury_car'});
+  const o=await order(id);
+  assert.equal(o.vehicleName,'Luxury car');assert.equal(o.vehicleBaseKind,'suv');assert.equal(o.basePricePaise??o.pricePaise,29900);
+  const {planPricePaise}=await import('./functions/src/monthly-plan.mjs');
+  assert.equal(planPricePaise(cfg,'luxury_car',3,'premium','exterior'),(299+150*3+90*3)*100);
+  // Removing a category is refused; switching it off is how to hide it.
+  const g2=await service.getVehiclePricing(admin(),{});
+  await assert.rejects(service.updateVehiclePricing(admin(),{expectedVersion:g2.version,vehicles:g2.grid.filter(v=>v.kind!=='luxury_car')}),{code:'invalid-argument'});
 });

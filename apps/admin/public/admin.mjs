@@ -8,6 +8,7 @@ import {initPayroll} from './payroll-admin.mjs';
 import {initCustomers} from './customers-admin.mjs';
 import {initCaptains} from './captains-admin.mjs';
 import {initAreaPricing} from './area-pricing-admin.mjs';
+import {renderPriceGrid} from './price-grid-admin.mjs';
 import {initHome} from './home-admin.mjs';
 import {initPeople} from './people-admin.mjs';
 const $=id=>document.getElementById(id),app=initializeApp(config.firebase,'washkrew-admin'),auth=getAuth(app),functions=getFunctions(app,'asia-south1');
@@ -408,34 +409,21 @@ async function loadRefundRequests(append=false){
 $('pricing-refresh').onclick=()=>loadPricingPage();
 // 13 Dec 2026 (Aman): Pricing follows the master switch. Marketplace: base price per wash plus
 // prices by area. Payroll: default monthly package plus prices by area.
+// 15 Dec 2026 (Aman): the Customer app's prices for every vehicle and package show in one grid
+// in both modes; prices by area follow below.
 async function loadPricingPage(){
  const payroll=operatingModel==='payroll';
  $('pricing-eyebrow').textContent=payroll?'Payroll':'Marketplace';
- $('pricing-sub').textContent=payroll?'Monthly package prices for payroll customers, by state, city or locality.':'Wash prices in the Customer app, by state, city or locality. Existing bookings keep their price.';
- $('pricing-workspace').hidden=payroll;
- await Promise.allSettled([payroll?null:loadVehiclePricing(),areaPricing?.load()]);
+ $('pricing-sub').textContent='Prices customers see in the Customer app, for every vehicle and package. Existing bookings keep their price.';
+ await Promise.allSettled([loadVehiclePricing(),areaPricing?.load()]);
 }
 async function loadVehiclePricing(){
  const seq=++pricingGeneration,account=auth.currentUser?.uid;if(!account)return;
  $('pricing-workspace').hidden=false;$('pricing-editor').replaceChildren(spinner());
  try{
   const data=await call('getVehiclePricing');if(seq!==pricingGeneration||auth.currentUser?.uid!==account)return;
-  $('pricing-workspace').hidden=false;const box=$('pricing-editor');box.replaceChildren();
-  box.append(element('p','WashKrew commission: '+(data.platformFeeBps/100)+'% of wash value, in addition to actual gateway fees.','muted'));
-  const inputs=[];
-  for(const v of data.vehicleTypes){
-   const label=element('label',v.name+' (₹)'),input=element('input');input.type='text';input.inputMode='decimal';input.value=(v.pricePaise/100).toFixed(2);input.setAttribute('aria-label',v.name+' price in rupees');label.append(input);box.append(label);inputs.push({kind:v.kind,input});
-  }
-  const save=element('button','Save prices','primary'),status=element('p');status.setAttribute('role','status');let saving=false;
-  save.onclick=async()=>{
-   if(saving)return;
-   const prices=inputs.map(({kind,input})=>({kind,pricePaise:/^\d{1,5}(\.\d{1,2})?$/.test(input.value.trim())?Math.round(Number(input.value)*100):null}));
-   if(prices.some(v=>!Number.isInteger(v.pricePaise)||v.pricePaise<100||v.pricePaise>1000000)){status.textContent='Enter prices from ₹1 to ₹10,000.';return;}
-   saving=true;save.disabled=true;
-   try{await call('updateVehiclePricing',{expectedVersion:data.version,prices});await loadVehiclePricing();areaPricing?.load();message('Vehicle prices saved. Existing bookings keep their agreed prices.');}
-   catch(e){status.textContent=e.message;saving=false;save.disabled=false;}
-  };box.append(save,status);
- }catch(e){if(auth.currentUser?.uid===account)message(e.message,true);}
+  renderPriceGrid({root:$('pricing-editor'),data,call,message,onSaved:()=>{loadVehiclePricing();areaPricing?.load();}});
+ }catch(e){if(auth.currentUser?.uid===account){$('pricing-editor').replaceChildren(element('p',e.message||'Prices could not be loaded.','error'));}}
 }
 
 // 15 Dec 2026 (Aman): an admin tab left open keeps running old code after an update, which looks

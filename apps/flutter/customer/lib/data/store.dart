@@ -554,13 +554,14 @@ class AppStore extends ChangeNotifier {
             bookingsEnabled = config['bookingsEnabled'] == true;
             testPayments = config['paymentMode'] == 'test';
             _prepareCoupons();
-            final types = (config['vehicleTypes'] as List? ?? []).where((v) => v['active'] == true && v['pricePaise'] is num).toList();
+            final types = [...(config['vehicleTypes'] as List? ?? []), ...(config['extraVehicleTypes'] as List? ?? [])]
+                .where((v) => v['active'] == true && v['pricePaise'] is num && v['kind'] is String).toList();
             if (types.isNotEmpty) {
               VehicleType.all = [
                 for (final v in types)
-                  VehicleType(VehicleKind.values.byName(v['kind']), v['name'], (v['minutes'] as num).toInt(), (v['pricePaise'] as num) / 100),
+                  VehicleType(VehicleType.kindOf(v['kind'], v['baseKind']), v['name'], (v['minutes'] as num? ?? 20).toInt(), (v['pricePaise'] as num) / 100, v['kind']),
               ];
-              if (draft.type != null) draft.type = VehicleType.all.where((t) => t.kind == draft.type!.kind).firstOrNull;
+              if (draft.type != null) draft.type = VehicleType.byId(draft.type!.id);
             }
             liveSocieties = [
               ...liveSocieties.where((s)=>s.id.startsWith('loc_')),
@@ -770,9 +771,9 @@ class AppStore extends ChangeNotifier {
 
   Order _liveOrder(String id, Map<String, dynamic> data) {
     DateTime? date(dynamic value) => value == null ? null : (value.toDate() as DateTime).toLocal();
-    final kind = VehicleKind.values.byName(data['vehicleKind']);
-    final type =
-        VehicleType.all.where((t) => t.kind == kind).firstOrNull ?? VehicleType(kind, data['vehicleName'], 20, (data['basePricePaise'] as num? ?? data['pricePaise']) / 100);
+    final kind = VehicleType.kindOf(data['vehicleKind'], data['vehicleBaseKind']);
+    final type = VehicleType.byId(data['vehicleKind']) ??
+        VehicleType(kind, data['vehicleName'] ?? kind.name, 20, (data['basePricePaise'] as num? ?? data['pricePaise']) / 100, data['vehicleKind']);
     final society = Society(data['societyId'], data['societyName'], data['area'], data['city'] ?? 'Hyderabad');
     final place = Place(society, tower: data['tower'] ?? '', floor: data['floor'], slot: data['parking'] ?? '',addressKey:data['addressKey'],latitude:(data['vehiclePosition']?['latitude'] as num?)?.toDouble(),longitude:(data['vehiclePosition']?['longitude'] as num?)?.toDouble());
     final captain = data['captain'] as Map?;
@@ -1071,7 +1072,7 @@ class AppStore extends ChangeNotifier {
   num? washPrice(VehicleType t, ServiceLevel level, WashCoverage coverage) {
     final table = liveConfig['washPrices'];
     if (table is Map) {
-      final v = ((table[t.kind.name] as Map?)?[level.name] as Map?)?[coverage.name];
+      final v = ((table[t.id] as Map?)?[level.name] as Map?)?[coverage.name];
       if (v is num) return v;
     }
     if (level == ServiceLevel.basic && coverage == WashCoverage.exterior) return t.price;
@@ -1101,7 +1102,8 @@ class AppStore extends ChangeNotifier {
   /// {car|bike: {base, perDay, levelPerDay, interiorPerDay}}, else Aman's tariff in the app.
   num monthlyPlanPrice(VehicleType t, ServiceLevel level) {
     final p = purchase, bike = t.kind == VehicleKind.bike;
-    final set = (liveConfig['monthlyPlanPricing'] as Map?)?[bike ? 'bike' : 'car'];
+    final table = liveConfig['monthlyPlanPricing'] as Map?;
+    final set = table?[t.id] ?? table?[bike ? 'bike' : 'car'];
     if (set is! Map) return p.quotePaiseFor(level) / 100;
     num v(String k) => (set[k] as num?) ?? 0;
     final f = p.frequency;
@@ -1264,7 +1266,7 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
     await LocalFlags.setList(_deletedVehiclesKey, [for (final k in _deletedVehicles) {'key': k}]);
     await LocalFlags.setList(_vehicleKey, [
-      for (final x in localVehicles) {'id': x.id, 'plate': x.plate, 'kind': x.type.kind.name, 'photos': [for (final a in x.photos.keys) a.name]},
+      for (final x in localVehicles) {'id': x.id, 'plate': x.plate, 'kind': x.type.id, 'photos': [for (final a in x.photos.keys) a.name]},
     ]);
   }
 
@@ -1287,8 +1289,7 @@ class AppStore extends ChangeNotifier {
     final list = await LocalFlags.getList(_vehicleKey);
     final loaded = <Vehicle>[];
     for (final m in list) {
-      final kind = VehicleKind.values.where((k) => k.name == m['kind']).firstOrNull;
-      final type = VehicleType.all.where((t) => t.kind == kind).firstOrNull;
+      final type = VehicleType.byId(m['kind'] as String?);
       if (type == null) continue;
       final v = Vehicle(m['id'] as String, m['plate'] as String, type, null);
       for (final name in (m['photos'] as List? ?? const [])) {
@@ -1383,7 +1384,7 @@ class AppStore extends ChangeNotifier {
       }
     }
     await LocalFlags.setList(_vehicleKey, [
-      for (final x in localVehicles) {'id': x.id, 'plate': x.plate, 'kind': x.type.kind.name, 'photos': [for (final a in x.photos.keys) a.name]},
+      for (final x in localVehicles) {'id': x.id, 'plate': x.plate, 'kind': x.type.id, 'photos': [for (final a in x.photos.keys) a.name]},
     ]);
   }
 
@@ -1776,9 +1777,9 @@ class AppStore extends ChangeNotifier {
 
   Future<void> applyCoupon(String code)async{
     if(!isLive||!isLoggedIn||draft.type==null)throw StateError('Log in and choose a vehicle before applying a coupon.');
-    final current=draft,account=live!.uid,kind=draft.type!.kind.name;
+    final current=draft,account=live!.uid,kind=draft.type!.id;
     final result=await live!.call('previewRefundCoupon',{'code':code,'vehicleKind':kind});
-    if(live!.uid!=account||!identical(current,draft)||draft.type?.kind.name!=kind)throw StateError('The booking changed. Apply your coupon again.');
+    if(live!.uid!=account||!identical(current,draft)||draft.type?.id!=kind)throw StateError('The booking changed. Apply your coupon again.');
     final applied=result['appliedPaise'];
     if(applied is! int||applied<=0||applied>draft.basePricePaise||result['basePricePaise']!=draft.basePricePaise)throw StateError('The coupon or wash price changed. Review this booking again.');
     final forfeit=result['forfeitPaise']??0;
@@ -1843,7 +1844,7 @@ class AppStore extends ChangeNotifier {
         'refundCouponPolicyVersion':1,
         'replaceUnpaidCheckout':true,
         'plate': plateKey(d.plate), // v2 CU-VEHICLE: letters and digits, as the server stores it
-        'vehicleKind': d.type!.kind.name,
+        'vehicleKind': d.type!.id,
         'washKind': (d.wash ?? WashKind.wetOutside).wireName,
         'societyId': p.society.id,
         'tower': p.tower,

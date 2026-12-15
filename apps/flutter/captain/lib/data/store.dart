@@ -1619,7 +1619,7 @@ class CaptainStore extends ChangeNotifier {
       id: o['id'] as String,
       plate: Fmt.plate(o['plate'] as String? ?? ''),
       type: o['vehicleName'] as String? ?? '',
-      isBike: o['vehicleKind'] == 'bike',
+      isBike: o['vehicleKind'] == 'bike' || o['vehicleBaseKind'] == 'bike',
       pay: (o['captainPayPaise'] as num? ?? 0) / 100,
       tower: o['tower'] as String? ?? '',
       floor: o['floor'] as String? ?? '',
