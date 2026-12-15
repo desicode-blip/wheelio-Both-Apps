@@ -43,13 +43,13 @@ export function initCustomers({call, message, root, getModel = () => null, onAdd
     const d = data;
     const tile = (label, value, href, cls) => h(href ? 'a' : 'div', {class: 'kpi' + (cls ? ' ' + cls : ''), href}, h('small', {}, label), h('strong', {}, value ?? '—'));
     const n = v => v?.toLocaleString('en-IN');
+    // 15 Dec 2026 (Aman: "I am working in Customers and it is getting added in Captains"): this
+    // page shows customers only. Captain numbers live on Home and Captains.
     if (getModel() === 'payroll') return h('div', {class: 'kpis'},
-      tile('Payroll customers', n(d?.total)), tile('Localities', n(d?.localities?.length)),
-      tile('Captains on payroll', n(d?.captains?.approved), '#/captains'), tile('Plan today', '→', '#/payroll'));
+      tile('Payroll customers', n(d?.total)), tile('Active', n(d?.statusCounts?.active ?? 0)),
+      tile('Paused or stopped', n((d?.statusCounts?.paused ?? 0) + (d?.statusCounts?.stopped ?? 0))), tile('Localities', n(d?.localities?.length)));
     return h('div', {class: 'kpis'},
-      tile('App customers', n(d?.total)), tile('Localities', n(d?.localities?.length)),
-      tile('Captains working', n(d?.captains?.approved), '#/captains'),
-      tile('Captains to review', n(d?.captains?.awaitingReview), '#/captains', d?.captains?.awaitingReview ? 'alert-kpi' : ''));
+      tile('App customers', n(d?.total)), tile('Localities', n(d?.localities?.length)));
   }
 
   function controls() {

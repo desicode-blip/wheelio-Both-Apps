@@ -75,6 +75,8 @@ export async function listAdminCustomers(s, auth, data = {}) {
     nextOffset: start + PAGE < rows.length ? start + PAGE : null,
     localities: [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     captains: {approved: approved.data().count, awaitingReview: waiting.data().count},
+    // 15 Dec 2026: the Customers page shows customer numbers only (Captain tiles there looked like customers were added as Captains).
+    statusCounts: all.filter(c => c.kind === 'offline').reduce((m, c) => ({...m, [c.status]: (m[c.status] ?? 0) + 1}), {}),
     truncated: users.size >= MAX_SCAN,
   };
 }
