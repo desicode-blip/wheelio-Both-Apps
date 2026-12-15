@@ -185,8 +185,16 @@ test('15 Dec: up to 3 Captains side by side; a dragged job zooms a column to 15 
   assert.ok(!colA.classList.contains('hover-zoom'));
   // Drop on 11:15 AM (outside 7–10 AM) for Captain A (covers it): one warning; Cancel keeps it unplanned.
   const drop = el => { const e = new dom.window.Event('drop', {bubbles: true}); e.dataTransfer = {getData: () => 'j1'}; e.preventDefault = () => {}; el.dispatchEvent(e); };
+  // Hourly view: a drop (even on a 15-minute slot or another job) takes the next free time in the hour.
   drop(colA.querySelector('.quarter[data-minute="675"]')); await settle();
   let modal = document.querySelector('.modal');
+  assert.match(modal.textContent, /You are planning 11:00 AM\./);
+  [...modal.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); await settle();
+  // 15-minute view on: the exact slot counts.
+  for (const c of ['capA', 'capB']) [...document.querySelectorAll(`.captain-col[data-captain="${c}"] button`)].find(b => b.textContent === '15-minute view').click();
+  await settle();
+  drop(document.querySelector('.captain-col[data-captain="capA"] .quarter[data-minute="675"]')); await settle();
+  modal = document.querySelector('.modal');
   assert.ok(modal); assert.match(modal.textContent, /Ravi \(A1\) asked for 7 AM to 10 AM\. You are planning 11:15 AM\./);
   assert.doesNotMatch(modal.textContent, /does not cover/);
   [...modal.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); await settle();

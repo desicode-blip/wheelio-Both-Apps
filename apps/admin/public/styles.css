@@ -320,3 +320,4 @@ a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);fo
 @media(prefers-reduced-motion:reduce){.captain-col .quarter{animation:none!important}}
 .plan-warning ul{margin:8px 0 16px;padding-left:20px;display:grid;gap:8px}.plan-warning .actions{display:flex;justify-content:flex-end;gap:8px}
 @media(max-width:900px){.calendars{grid-template-columns:1fr}}
+.timeline-scroll{max-height:min(560px,70vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative;margin-top:6px}

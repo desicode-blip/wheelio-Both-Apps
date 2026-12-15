@@ -125,7 +125,33 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
   // through the rest). Hourly by default; a column zooms to 15-minute slots while a dragged job
   // hovers on it for a second, or for good with its "15-minute view" button.
   const MAX_SHOWN = 3, ZOOM_DELAY = 1000;
-  let plannerShown = null, plannerZoom = new Set();
+  let plannerShown = null, plannerZoom = new Set(), plannerDragging = false;
+  // Each Captain's own scroll position, as the hour at the top and how far into it (kept across
+  // redraws and zoom changes).
+  const plannerScroll = new Map();
+  const slotAt = (scroller, y) => [...scroller.querySelectorAll('.slot')].find(sl => { const r = sl.getBoundingClientRect(); return y >= r.top && y < r.bottom; });
+  // Keep the time at screen height y in place while the column changes height (zoom in or out).
+  function keepTimeAt(scroller, y, change) {
+    const slot = slotAt(scroller, y);
+    if (!slot) { change(); return; }
+    const before = slot.getBoundingClientRect(), frac = before.height ? (y - before.top) / before.height : 0;
+    change();
+    const after = slot.getBoundingClientRect();
+    scroller.scrollTop += (after.top + frac * after.height) - y;
+  }
+  function rememberScroll(capId, scroller) {
+    const top = scroller.getBoundingClientRect().top, slot = slotAt(scroller, top + 1);
+    if (!slot) return;
+    const r = slot.getBoundingClientRect();
+    plannerScroll.set(capId, {hour: Number(slot.dataset.hour), frac: r.height ? (top - r.top) / r.height : 0});
+  }
+  function restoreScroll(capId, scroller, firstHour) {
+    const at = plannerScroll.get(capId) ?? {hour: firstHour, frac: 0};
+    const slot = scroller.querySelector(`.slot[data-hour="${at.hour}"]`);
+    if (!slot) return;
+    const r = slot.getBoundingClientRect(), top = scroller.getBoundingClientRect().top;
+    scroller.scrollTop += (r.top + at.frac * r.height) - top;
+  }
   // 15 Dec 2026 (Aman: "slows down", "must sync with the Captain app"): the planner loads the day
   // once, then each drag or pick updates the screen at once (no full reload after every move),
   // and it refreshes itself every 30 seconds so Captain progress (arrived, washing, done) shows up.
@@ -140,7 +166,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     if (tab !== 'planner' || !body.isConnected && quiet) return;
     day.jobs = day.jobs.filter(j => j.status !== 'cancelled');
     drawPlanner(body, day);
-    plannerTimer = setInterval(() => { if (tab === 'planner' && body.isConnected && !document.querySelector('.job.dragging') && !modalOpen()) planner(body, {quiet: true}); else clearInterval(plannerTimer); }, 30000);
+    plannerTimer = setInterval(() => { if (tab === 'planner' && body.isConnected && !plannerDragging && !document.querySelector('.job.dragging') && !modalOpen()) planner(body, {quiet: true}); else clearInterval(plannerTimer); }, 30000);
   }
   function drawPlanner(body, day) {
     const date = h('input', {type: 'date', value: plannerDay, onchange: () => { plannerDay = date.value; planner(body); }});
@@ -215,13 +241,20 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     const end = overview.settings.workdayEndHour ?? 23;
     const hoursList = []; for (let x = 5; x < end; x++) hoursList.push(x);
     const ids = e => (e.dataTransfer.getData('text/plain') || '').split(',').filter(Boolean);
-    const unzoom = () => { for (const c of body.querySelectorAll('.captain-col.hover-zoom')) { c.classList.remove('hover-zoom'); const t = c.querySelector('.snap-hint'); if (t && !c.classList.contains('zoom')) t.textContent = 'Snap: every hour · hover 1s to expand'; } };
+    // Every column's "close the hover zoom and cancel its timer" (a drop anywhere, or a drag ending).
+    const collapsers = [];
+    const unzoom = () => { plannerDragging = false; for (const f of collapsers) f(); };
     // minute: an exact 15-minute slot; else the next free time in that hour.
     const drop = (el, captainId, hour, minute = null) => {
       el.ondragover = e => { e.preventDefault(); e.stopPropagation?.(); el.classList.add('over'); };
       el.ondragleave = () => el.classList.remove('over');
       el.ondrop = async e => {
-        e.preventDefault(); e.stopPropagation?.(); el.classList.remove('over'); unzoom();
+        e.preventDefault(); e.stopPropagation?.(); el.classList.remove('over');
+        // A 15-minute slot counts only when that column shows 15-minute slots; in the hourly view
+        // a drop (even on top of another job) takes the next free time in that hour.
+        const exact = minute != null && !!el.closest?.('.captain-col.zoom, .captain-col.hover-zoom');
+        unzoom();
+        if (!exact) minute = null;
         const jobs = ids(e).map(id => day.jobs.find(j => j.id === id)).filter(Boolean);
         // A group dropped on a 15-minute slot is laid out 15 minutes apart from there.
         await planMany(jobs.map((job, i) => [job, captainId, !captainId ? null : minute != null ? Math.min(minute + 15 * i, 1439) : nextMinute(captainId, hour ?? job.startHour)]));
@@ -236,7 +269,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         h('span', {className: 'status'}, status.label), job.carriedFrom ? h('span', {className: 'status'}, 'Moved from yesterday') : null,
         // 15 Dec 2026: a booking the customer made and paid for in the app.
         job.source === 'app' ? h('span', {className: 'status s-info', title: 'Booked and paid in the Customer app'}, `App booking${job.pricePaise != null ? ' · ₹' + Math.round(job.pricePaise / 100) + ' paid' : ''}${job.planVisit ? ' · monthly plan' : ''}`) : null);
-      c.ondragstart = e => { e.stopPropagation(); c.classList.add('dragging'); e.dataTransfer.setData('text/plain', job.id); };
+      c.ondragstart = e => { e.stopPropagation(); plannerDragging = true; c.classList.add('dragging'); e.dataTransfer.setData('text/plain', job.id); };
       c.ondragend = () => { c.classList.remove('dragging'); unzoom(); };
       // Keyboard and phone fallback for drag and drop.
       if (movable) {
@@ -264,7 +297,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
           target && canTake(target) ? h('button', {className: 'small', onclick: async () => {
             await planMany(movable.map(j => [j, target.id, nextMinute(target.id, j.startHour)]));
           }}, `Give to ${target.name.split(' ')[0]}`) : null);
-        head.ondragstart = e => e.dataTransfer.setData('text/plain', movable.map(j => j.id).join(','));
+        head.ondragstart = e => { plannerDragging = true; e.dataTransfer.setData('text/plain', movable.map(j => j.id).join(',')); };
         head.ondragend = unzoom;
         return h('div', {className: 'group'}, head, jobs.map(card));
       }));
@@ -282,6 +315,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       const fixed = plannerZoom.has(cap.id);
       const hint = h('small', {className: 'muted snap-hint'}, fixed ? 'Snap: every 15 minutes' : 'Snap: every hour · hover 1s to expand');
       const zoomBtn = h('button', {className: 'small', type: 'button', 'aria-pressed': String(fixed), onclick: () => {
+        rememberScroll(cap.id, scroller);
         if (plannerZoom.has(cap.id)) plannerZoom.delete(cap.id); else plannerZoom.add(cap.id); redraw();
       }}, fixed ? 'Hourly view' : '15-minute view');
       const close = shown.length > 1 ? h('button', {className: 'icon-close', type: 'button', 'aria-label': `Close ${cap.name}`, title: 'Close this Captain',
@@ -294,19 +328,35 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
           h('div', {className: 'captain-row'}, leave, zoomBtn), hint));
       // A dragged job resting on this column for a second opens 15-minute slots; leaving closes them.
       // Leaving closes them after 200 ms, so brushing past the edge does not flicker.
-      let timer = null, closing = null;
-      const collapse = () => { clearTimeout(timer); timer = null; col.classList.remove('hover-zoom'); if (!fixed) hint.textContent = 'Snap: every hour · hover 1s to expand'; };
+      // Each column scrolls by itself, so zooming keeps the hour under the pointer where it was.
+      const scroller = h('div', {className: 'timeline-scroll'});
+      scroller.addEventListener('scroll', () => rememberScroll(cap.id, scroller), {passive: true});
+      let timer = null, closing = null, pointerY = null;
+      const collapse = () => {
+        clearTimeout(timer); clearTimeout(closing); timer = closing = null;
+        if (!col.classList.contains('hover-zoom')) return;
+        keepTimeAt(scroller, pointerY ?? scroller.getBoundingClientRect().top + 1, () => col.classList.remove('hover-zoom'));
+        if (!fixed) hint.textContent = 'Snap: every hour · hover 1s to expand';
+      };
+      collapsers.push(collapse);
       if (canTake(cap)) {
-        col.addEventListener('dragenter', () => {
+        col.addEventListener('dragover', e => { if (typeof e.clientY === 'number') pointerY = e.clientY; });
+        col.addEventListener('dragenter', e => {
+          if (typeof e.clientY === 'number') pointerY = e.clientY;
           clearTimeout(closing); closing = null;
-          if (!timer && !col.classList.contains('hover-zoom') && !fixed) timer = setTimeout(() => { timer = null; unzoom(); col.classList.add('hover-zoom'); hint.textContent = 'Snap: every 15 minutes'; }, ZOOM_DELAY);
+          if (!timer && !col.classList.contains('hover-zoom') && !fixed) timer = setTimeout(() => {
+            timer = null;
+            for (const f of collapsers) if (f !== collapse) f();
+            keepTimeAt(scroller, pointerY ?? scroller.getBoundingClientRect().top + 1, () => col.classList.add('hover-zoom'));
+            hint.textContent = 'Snap: every 15 minutes';
+          }, ZOOM_DELAY);
         });
         col.addEventListener('dragleave', e => {
           if (e.relatedTarget && col.contains(e.relatedTarget)) return;
           clearTimeout(closing); closing = setTimeout(collapse, 200);
         });
-        col.addEventListener('drop', () => { clearTimeout(closing); collapse(); });
       }
+      col.append(scroller);
       for (const hour of hoursList) {
         const inHour = mine.filter(j => Math.floor((plannedAt(j) ?? j.startHour * 60) / 60) === hour);
         const quarters = [0, 15, 30, 45].map(q => {
@@ -316,10 +366,13 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
           if (canTake(cap)) drop(quarter, cap.id, hour, m);
           return quarter;
         });
-        const slot = h('div', {className: 'slot'}, h('small', {className: 'hour'}, hourLabel(hour)), h('div', {className: 'quarters'}, quarters));
+        const slot = h('div', {className: 'slot', dataset: {hour: String(hour)}}, h('small', {className: 'hour'}, hourLabel(hour)), h('div', {className: 'quarters'}, quarters));
         if (canTake(cap)) drop(slot, cap.id, hour);
-        col.append(slot);
+        scroller.append(slot);
       }
+      // First visit: start at the first job (or 7 AM); after that, where the admin left it.
+      const firstJob = mine.map(j => Math.floor((plannedAt(j) ?? j.startHour * 60) / 60)).sort((a, b) => a - b)[0];
+      col._restore = () => restoreScroll(cap.id, scroller, Math.max(hoursList[0], Math.min(firstJob ?? 7, hoursList.at(-1))));
       return col;
     });
     put(body,
@@ -330,6 +383,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       h('p', {className: 'muted'}, (plannerCaptain ? `Drag customers, or a whole group, onto ${target?.name ?? 'this Captain'}'s day.` : 'Drag customers onto a Captain. Smart plan groups each basement level together.') + ' The Captain app shows the same order and times. This page updates every 30 seconds.'),
       day.captains.length ? null : h('p', {className: 'notice'}, 'No payroll Captains yet. Add one with + Add Captain (choose Payroll).'),
       h('div', {className: 'planner'}, unassigned, h('div', {className: 'calendars', style: `--cols:${Math.max(1, columns.length)}`}, columns)));
+    for (const col of columns) col._restore?.();
   }
 
   const shift = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
