@@ -11,6 +11,21 @@ import {requireCaptainReviewer, CaptainReviewError} from './captain-review.mjs';
 const fail = (code, message) => { throw new CaptainReviewError(code, message); };
 const stamp = () => FieldValue.serverTimestamp();
 const OPEN = ['onTheWay', 'washing', 'photosReady'];
+const unstartedPayroll = o => o.operatingModel === 'payroll' && ['planned', 'onTheWay'].includes(o.status) && !o.arrivedAt;
+async function releasePayrollJobs(s, id) {
+  const jobs = await s.db.collection('orders').where('captainId', '==', id).where('status', '==', 'onTheWay').limit(400).get();
+  let n = 0;
+  for (const j of jobs.docs) {
+    await s.db.runTransaction(async tx => {
+      const o = (await tx.get(j.ref)).data();
+      if (!o || o.captainId !== id || !unstartedPayroll(o)) return;
+      tx.update(j.ref, {captainId: null, captain: null, status: 'planned', planSeq: null, plannedMinute: null, plannedHour: null, releasedFrom: id, updatedAt: stamp()});
+      n++;
+    });
+  }
+  if (n) await s.db.doc(`captains/${id}`).update({activeJobCount: FieldValue.increment(-n), updatedAt: stamp()}).catch(() => {});
+  return n;
+}
 
 export async function setCaptainAccess(s, auth, data = {}) {
   const reviewer = await requireCaptainReviewer(s, auth, {fresh: true});
@@ -18,11 +33,34 @@ export async function setCaptainAccess(s, auth, data = {}) {
   const action = data.action;
   if (!['pause', 'resume', 'deactivate', 'delete'].includes(action)) fail('invalid-argument', 'Choose pause, resume, deactivate or delete.');
   const ref = s.db.doc(`captains/${id}`);
-  if (action === 'deactivate' || action === 'delete') {
-    const open = await s.db.collection('orders').where('captainId', '==', id).where('status', 'in', OPEN).limit(1).get();
-    if (!open.empty) fail('failed-precondition', 'This Captain has a job in progress. Wait for it to finish or move it to someone else first.');
-  }
   const now = s.now();
+  // 15 Dec 2026: a Captain added in admin who never signed in has only a temporary record.
+  // Deactivate/Delete removes it and its invite, and puts their unstarted jobs back to unassigned.
+  const first = (await ref.get()).data();
+  if (first?.pendingSignIn === true && (action === 'deactivate' || action === 'delete')) {
+    const jobs = await s.db.collection('orders').where('captainId', '==', id).limit(400).get();
+    await s.db.runTransaction(async tx => {
+      const fresh = await Promise.all(jobs.docs.map(j => tx.get(j.ref)));
+      const snap = await tx.get(ref);
+      if (!snap.exists) return;
+      for (const j of fresh) {
+        const o = j.data();
+        if (o && ['planned', 'onTheWay'].includes(o.status) && !o.arrivedAt) tx.update(j.ref, {captainId: null, captain: null, status: 'planned', planSeq: null, plannedMinute: null, plannedHour: null, updatedAt: stamp()});
+      }
+      tx.delete(s.db.doc(`adminInvites/captain_${snap.data().phone}`));
+      tx.delete(ref);
+      tx.create(s.db.doc(`adminAdditions/${randomUUID()}`), {kind: 'captainRemoved', captainId: id, beforeSignIn: true, reviewer: reviewer.email, createdAt: stamp()});
+    });
+    return {status: 'removed'};
+  }
+  if (action === 'deactivate' || action === 'delete') {
+    // 15 Dec 2026: planned payroll jobs that were not started do not block; they are released below.
+    const open = await s.db.collection('orders').where('captainId', '==', id).where('status', 'in', OPEN).limit(400).get();
+    if (open.docs.some(d => !unstartedPayroll(d.data()))) fail('failed-precondition', 'This Captain has a job in progress. Wait for it to finish or move it to someone else first.');
+  }
+  // 15 Dec 2026 (audit A06): a paused or closed payroll Captain keeps no planned jobs. They go
+  // back to "Not assigned" on the day planner so the admin can give them to someone else.
+  const released = ['pause', 'deactivate', 'delete'].includes(action) ? await releasePayrollJobs(s, id) : 0;
   const result = await s.db.runTransaction(async tx => {
     const snap = await tx.get(ref), c = snap.data();
     if (!c) fail('not-found', 'This Captain no longer exists.');
@@ -55,5 +93,5 @@ export async function setCaptainAccess(s, auth, data = {}) {
     }
     return {status: 'deactivated'};
   });
-  return result;
+  return {...result, releasedJobs: released};
 }

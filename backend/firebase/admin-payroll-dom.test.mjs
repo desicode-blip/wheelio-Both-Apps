@@ -54,10 +54,13 @@ test('the planner assigns a job by drop and by the fallback picker', async () =>
   const drop = new dom.window.Event('drop', {bubbles: true});
   drop.dataTransfer = {getData: () => 'job1'}; drop.preventDefault = () => {};
   slot.dispatchEvent(drop); await settle();
-  assert.deepEqual(calls.find(c => c.name === 'assignPayrollJob').data, {orderId: 'job1', captainId: 'capA', plannedHour: 8});
-  const pick = document.querySelector('.unassigned .job select');
-  pick.value = 'capA'; pick.dispatchEvent(new dom.window.Event('change')); await settle();
-  assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').at(-1).data, {orderId: 'job1', captainId: 'capA', plannedHour: 7});
+  // 15 Dec 2026: minute-level time, and the job moves on screen at once (no reload).
+  assert.deepEqual(calls.find(c => c.name === 'assignPayrollJob').data, {orderId: 'job1', captainId: 'capA', plannedMinute: 480});
+  assert.match(document.querySelector('.captain-col .job strong').textContent, /^8:00 AM · /);
+  const pick = document.querySelector('.captain-col .job select');
+  pick.value = ''; pick.dispatchEvent(new dom.window.Event('change')); await settle();
+  assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').at(-1).data, {orderId: 'job1', captainId: null, plannedMinute: null});
+  assert.ok(document.querySelector('.unassigned .job'), 'back on the left');
   portal.hide();
 });
 

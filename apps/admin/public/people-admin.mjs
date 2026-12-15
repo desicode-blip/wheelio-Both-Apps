@@ -188,7 +188,7 @@ export function initPeople({call, toast, upload, getModel, getSocieties, getPlac
         const r = await call('createAdminCaptain', {...request, documents: kinds});
         closeModal();
         toast(r.invited
-          ? `${request.name} is added and approved as a ${request.employment === 'payroll' ? 'Payroll' : 'Marketplace'} Captain. Their account opens the first time they sign in to the Captain app with +91 ${request.phone}.`
+          ? `${request.name} is added and approved as a ${request.employment === 'payroll' ? 'Payroll' : 'Marketplace'} Captain. You can plan jobs for them now; they see them when they sign in to the Captain app with +91 ${request.phone}.`
           : `${request.name} is added and approved as a ${request.employment === 'payroll' ? 'Payroll' : 'Marketplace'} Captain.`);
         onCaptainAdded?.(r);
       });

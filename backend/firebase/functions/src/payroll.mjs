@@ -221,7 +221,43 @@ export async function savePayrollCustomer(s, auth, data) {
     if (same.docs.some(d => d.id !== id)) fail('already-exists', 'A customer with this phone number already exists.');
     tx.set(ref, before.exists ? record : {...record, createdBy: reviewer.email, createdAt: stamp()}, {merge: true});
   });
-  return {id};
+  // 15 Dec 2026 (audit A10): jobs already made for today and later follow the edit at once.
+  const reconciled = data.id ? await reconcileCustomerJobs(s, id, record, cfg) : {updated: 0, removed: 0};
+  return {id, ...reconciled};
+}
+
+// A customer edit (society, tower, vehicles, notes, time window, wash days, pause/stop) is copied
+// to that customer's jobs that have not started yet, from today on. Jobs that no longer fit
+// (paused or stopped customer, vehicle removed, day no longer a wash day) are cancelled with a
+// reason. Started, finished and past jobs are never changed.
+async function reconcileCustomerJobs(s, id, cust, cfg) {
+  const today = istDay(s.now());
+  const jobs = await s.db.collection('orders').where('payrollCustomerId', '==', id).limit(500).get();
+  const plates = new Map(cust.vehicles.map(v => [plateKey(v.plate), v]));
+  let updated = 0, removed = 0;
+  for (const j of jobs.docs) {
+    const o = j.data();
+    if (!(o.day >= today) || !unstarted(o)) continue;
+    const vehicle = plates.get(plateKey(o.plate ?? ''));
+    const keep = cust.status === 'active' && vehicle && cust.startDate <= o.day && cust.plan.weekdays.includes(weekday(o.day)) || (vehicle && o.carriedFrom && cust.status === 'active');
+    await s.db.runTransaction(async tx => {
+      const fresh = (await tx.get(j.ref)).data();
+      if (!fresh || !unstarted(fresh)) return;
+      const prev = fresh.captainId ? await tx.get(s.db.doc(`captains/${fresh.captainId}`)) : null;
+      if (!keep) {
+        if (prev?.exists) tx.update(prev.ref, {activeJobCount: Math.max(0, (prev.data().activeJobCount ?? 1) - 1), updatedAt: stamp()});
+        tx.update(j.ref, {status: 'cancelled', captainId: null, captain: null, cancelledReason: cust.status !== 'active' ? `Customer ${cust.status}` : 'Customer plan changed', cancelledByEdit: true, cancelledAt: stamp(), updatedAt: stamp()});
+        removed++;
+        return;
+      }
+      const f = jobFields(cfg, id, cust, vehicle, fresh.day);
+      tx.update(j.ref, {customerFirstName: f.customerFirstName, customerWhatsApp: f.customerWhatsApp, vehicleKind: f.vehicleKind, vehicleName: f.vehicleName, plate: f.plate,
+        societyId: f.societyId, societyName: f.societyName, tower: f.tower, floor: f.floor, parking: f.parking, note: f.note, washKind: f.washKind,
+        startHour: f.startHour, endHour: f.endHour, slotStart: f.slotStart, slotEnd: f.slotEnd, lastSlotEnd: f.lastSlotEnd, updatedAt: stamp()});
+      updated++;
+    });
+  }
+  return {updated, removed};
 }
 
 export async function listPayrollCustomers(s, auth, data) {
@@ -291,7 +327,15 @@ export async function recordPayrollPayment(s, auth, data) {
   return s.db.runTransaction(async tx => {
     const b = (await tx.get(ref)).data();
     if (!b) fail('not-found', 'This bill no longer exists.');
+    // 15 Dec 2026 (audit A16): a UPI reference can be used once across all bills, and a payment
+    // cannot be more than what is still due on the bill.
+    const refDoc = upiRef ? s.db.doc(`payrollPaymentRefs/${upiRef.replace(/[^A-Za-z0-9_-]/g, '_')}`) : null;
+    if (refDoc && (await tx.get(refDoc)).exists) fail('already-exists', 'This UPI reference is already recorded.');
     if (upiRef && (b.payments ?? []).some(p => p.upiRef === upiRef)) fail('already-exists', 'This UPI reference is already recorded.');
+    const remaining = b.amountPaise - b.paidPaise;
+    if (remaining <= 0) fail('failed-precondition', 'This bill is already fully paid.');
+    if (amountPaise > remaining) fail('invalid-argument', `This is more than what is due (₹${(remaining / 100).toLocaleString('en-IN')}). Enter at most that amount.`);
+    if (refDoc) tx.create(refDoc, {billId, amountPaise, recordedBy: reviewer.email, createdAt: stamp()});
     const paidPaise = b.paidPaise + amountPaise, status = paidPaise >= b.amountPaise ? 'paid' : 'partial';
     tx.update(ref, {paidPaise, status, payments: [...(b.payments ?? []), {amountPaise, paidOn: data.paidOn, upiRef, recordedBy: reviewer.email, at: Timestamp.fromMillis(s.now())}], updatedAt: stamp()});
     return {status, paidPaise};
@@ -327,7 +371,8 @@ function jobFields(cfg, customerId, cust, vehicle, day) {
     ref: `WP-${customerId.slice(3, 9).toUpperCase()}-${day.slice(5).replace('-', '')}`,
     status: 'planned', paymentStatus: 'monthlyPackage', paymentMode: cfg.paymentMode ?? 'live', captainPayPaise: 0, currency: 'INR',
     vehicleKind: vehicle.vehicleKind, vehicleName: vehicle.name || vehicle.vehicleKind, plate: vehicle.plate,
-    societyId: cust.societyId, societyName: cust.societyName, tower: cust.tower, floor: '', parking: vehicle.parking, note: cust.notes ?? '',
+    // 15 Dec 2026: the parking floor the admin entered reaches the Captain (it was always blank).
+    societyId: cust.societyId, societyName: cust.societyName, tower: [cust.tower, cust.flat].filter(Boolean).join(' · '), floor: vehicle.floor ?? '', parking: vehicle.parking, note: cust.notes ?? '',
     washKind: cust.plan.washKind, day, startHour: cust.plan.startHour, endHour: cust.plan.endHour,
     slotStart: Timestamp.fromMillis(start), slotEnd: Timestamp.fromMillis(finish), lastSlotEnd: Timestamp.fromMillis(finish),
     workdayEndAt: Timestamp.fromMillis(istMillis(day, 0) + end * 3600000), retentionDueAt: Timestamp.fromMillis(finish + 90 * 86400000),
@@ -348,7 +393,13 @@ export async function generatePayrollDay(s, day) {
     for (const v of cust.vehicles) {
       const ref = s.db.doc(`orders/${jobId(c.id, v.plate, day)}`);
       try { await ref.create(jobFields(cfg, c.id, cust, v, day)); created++; }
-      catch (e) { if (e.code !== 6 && !/already exists/i.test(e.message)) throw e; }
+      catch (e) {
+        if (e.code !== 6 && !/already exists/i.test(e.message)) throw e;
+        // 15 Dec 2026: a job cancelled by a customer edit (paused, day removed) comes back when
+        // the customer is active on that day again.
+        const old = (await ref.get()).data();
+        if (old?.status === 'cancelled' && old.cancelledByEdit === true) { await ref.set({...jobFields(cfg, c.id, cust, v, day), cancelledByEdit: false, cancelledReason: null}); created++; }
+      }
     }
   }
   return {created};
@@ -368,7 +419,10 @@ export async function getPayrollDay(s, auth, data) {
   const off = new Set(leave.docs.map(d => d.data().captainId));
   return {
     day: data.day,
-    captains: captains.docs.map(d => ({id: d.id, name: d.data().name ?? 'Captain', onLeave: off.has(d.id)})),
+    // 15 Dec 2026: only Captains who can work (approved, not closed); paused ones are shown greyed,
+    // and ones added in admin who have not signed in yet are marked so the admin knows.
+    captains: captains.docs.filter(d => d.data().approved === true && !d.data().deactivated).map(d => ({id: d.id, name: d.data().name ?? 'Captain', onLeave: off.has(d.id),
+      paused: !!d.data().pausedAt || d.data().workStatus === 'blocked', pendingSignIn: d.data().pendingSignIn === true})),
     jobs: jobs.docs.map(d => {
       const o = d.data();
       return {id: d.id, status: o.status, captainId: o.captainId ?? null, customerName: o.customerFirstName, plate: o.plate, vehicleName: o.vehicleName,
@@ -387,8 +441,11 @@ const unstarted = o => ['planned', 'onTheWay'].includes(o.status) && !o.arrivedA
 export async function assignPayrollJob(s, auth, data) {
   const reviewer = await requireCaptainReviewer(s, auth);
   const orderId = docId(data.orderId, 'job'), captainId = data.captainId ? docId(data.captainId, 'Captain') : null;
-  const plannedHour = data.plannedHour ?? null;
-  if (plannedHour !== null && (!Number.isInteger(plannedHour) || plannedHour < 0 || plannedHour > 23)) fail('invalid-argument', 'Drop the job on an hour.');
+  // 15 Dec 2026 (audit A06/A09): minute-level planning. plannedMinute (0-1439) wins; plannedHour still works.
+  const plannedMinute = data.plannedMinute !== undefined && data.plannedMinute !== null ? data.plannedMinute
+    : data.plannedHour !== undefined && data.plannedHour !== null ? (Number.isInteger(data.plannedHour) ? data.plannedHour * 60 : -1) : null;
+  if (plannedMinute !== null && (!Number.isInteger(plannedMinute) || plannedMinute < 0 || plannedMinute > 1439)) fail('invalid-argument', 'Drop the job on a time.');
+  const plannedHour = plannedMinute === null ? null : Math.floor(plannedMinute / 60);
   const ref = s.db.doc(`orders/${orderId}`);
   await s.db.runTransaction(async tx => {
     const o = (await tx.get(ref)).data();
@@ -397,10 +454,14 @@ export async function assignPayrollJob(s, auth, data) {
     const next = captainId ? await tx.get(s.db.doc(`captains/${captainId}`)) : null;
     const leave = captainId ? await tx.get(s.db.doc(`payrollLeave/${captainId}_${o.day}`)) : null;
     const previous = o.captainId && o.captainId !== captainId ? await tx.get(s.db.doc(`captains/${o.captainId}`)) : null;
-    if (captainId && next.data()?.employment !== 'payroll') fail('failed-precondition', 'Only payroll Captains can be planned.');
+    const c = next?.data();
+    if (captainId && !c) fail('not-found', 'This Captain no longer exists.');
+    if (captainId && c.employment !== 'payroll') fail('failed-precondition', 'Only payroll Captains can be planned.');
+    if (captainId && (c.approved !== true || c.deactivated)) fail('failed-precondition', 'This Captain is not active. Choose another Captain.');
+    if (captainId && (c.pausedAt || c.workStatus === 'blocked')) fail('failed-precondition', 'This Captain is paused. Resume them on Captains first.');
     if (captainId && leave.exists) fail('failed-precondition', 'This Captain is on leave that day.');
-    applyAssignment(tx, ref, o, captainId ? {id: captainId, ...next.data()} : null, previous);
-    tx.update(ref, {plannedHour, plannedBy: reviewer.email});
+    applyAssignment(tx, ref, o, captainId ? {id: captainId, ...c} : null, previous);
+    tx.update(ref, captainId ? {plannedHour, plannedMinute, planSeq: null, plannedBy: reviewer.email} : {plannedHour: null, plannedMinute: null, planSeq: null, plannedBy: reviewer.email});
   });
   return {ok: true};
 }
@@ -440,6 +501,7 @@ const levelRank = l => l.startsWith('B') ? -Number(l.slice(1)) : l === 'G' ? 0 :
 const spot = p => Number(String(p ?? '').match(/(\d+)\D*$/)?.[1] ?? 0);
 
 export function smartPlan(jobs, captains, {minutesPerJob = 20} = {}) {
+  const fixedIds = new Set(captains.flatMap(c => (c.existing ?? []).map(j => j.id)));
   const groups = new Map();
   for (const j of jobs) {
     const level = parkingLevel(j.parking), key = `${j.societyName ?? ''}|${level}`;
@@ -469,11 +531,23 @@ export function smartPlan(jobs, captains, {minutesPerJob = 20} = {}) {
         levelRank(parkingLevel(a.parking)) - levelRank(parkingLevel(b.parking)) || String(a.tower ?? '').localeCompare(String(b.tower ?? '')) ||
         spot(a.parking) - spot(b.parking) || order(a, b);
     });
+    // 15 Dec 2026 (audit A08): a job the Captain already has at a set time keeps that time.
+    // New jobs fill the free gaps around them, never before the customer's window opens.
+    const fixed = mine.filter(j => fixedIds.has(j.id) && Number.isInteger(j.plannedMinute)).map(j => [j.plannedMinute, j.plannedMinute + minutesPerJob]);
+    const free = at => { for (const [a, b] of fixed) if (at < b && at + minutesPerJob > a) return b; return null; };
     let clock = Math.min(...mine.map(j => (j.startHour ?? 6) * 60), 24 * 60);
-    mine.forEach((j, i) => {
+    const timed = [];
+    for (const j of mine) {
+      if (fixedIds.has(j.id) && Number.isInteger(j.plannedMinute)) { timed.push({j, at: j.plannedMinute, kept: true}); continue; }
       clock = Math.max(clock, (j.startHour ?? 0) * 60);
-      out.push({id: j.id, captainId, planSeq: i + 1, plannedMinute: clock, plannedHour: Math.min(23, Math.floor(clock / 60)), late: j.endHour != null && clock >= j.endHour * 60});
+      for (let next = free(clock); next !== null; next = free(clock)) clock = next;
+      timed.push({j, at: clock, kept: false});
+      fixed.push([clock, clock + minutesPerJob]);
       clock += minutesPerJob;
+    }
+    timed.sort((a, b) => a.at - b.at).forEach(({j, at, kept}, i) => {
+      if (kept && j.planSeq === i + 1) return;
+      out.push({id: j.id, captainId, planSeq: i + 1, plannedMinute: at, plannedHour: Math.min(23, Math.floor(at / 60)), late: j.endHour != null && at + minutesPerJob > j.endHour * 60, kept});
     });
   }
   return out;
@@ -491,7 +565,7 @@ export async function smartPlanPayrollDay(s, auth, data) {
     s.db.collection('payrollLeave').where('day', '==', data.day).limit(100).get(),
   ]);
   const off = new Set(leave.docs.map(d => d.data().captainId));
-  const working = captains.docs.filter(c => c.data().approved && !off.has(c.id) && c.data().workStatus !== 'blocked' && (!only || only.has(c.id)));
+  const working = captains.docs.filter(c => c.data().approved === true && !c.data().deactivated && !c.data().pausedAt && !off.has(c.id) && c.data().workStatus !== 'blocked' && (!only || only.has(c.id)));
   if (!working.length) fail('failed-precondition', 'No payroll Captain is free that day.');
   const all = jobs.docs.map(d => ({id: d.id, ...d.data()})).filter(o => unstarted(o));
   const ids = new Set(working.map(c => c.id));
@@ -519,7 +593,7 @@ export async function smartPlanPayrollDay(s, auth, data) {
           tx.update(f.ref, {captainId: c.id, captain: {id: c.id, name: (caps.get(c.id).data().name ?? 'Captain').split(' ')[0], rating: caps.get(c.id).data().rating ?? 0, washes: caps.get(c.id).data().completedWashes ?? 0},
             status: 'onTheWay', assignedAt: stamp()});
         }
-        tx.update(f.ref, {planSeq: r.planSeq, plannedMinute: r.plannedMinute, plannedHour: r.plannedHour, plannedBy: 'smart plan · ' + reviewer.email, updatedAt: stamp()});
+        tx.update(f.ref, r.kept ? {planSeq: r.planSeq, updatedAt: stamp()} : {planSeq: r.planSeq, plannedMinute: r.plannedMinute, plannedHour: r.plannedHour, plannedBy: 'smart plan · ' + reviewer.email, updatedAt: stamp()});
       });
       tx.update(capSnap.ref, {activeJobCount: active, updatedAt: stamp()});
       for (const p of prevSnaps) if (p.exists) tx.update(p.ref, {activeJobCount: Math.max(0, (p.data().activeJobCount ?? 0) - (dec.get(p.id) ?? 0)), updatedAt: stamp()});
@@ -527,7 +601,8 @@ export async function smartPlanPayrollDay(s, auth, data) {
   }
   const summary = working.map(c => ({id: c.id, name: c.data().name ?? 'Captain', jobs: result.filter(r => r.captainId === c.id).length,
     places: [...new Set(result.filter(r => r.captainId === c.id).map(r => { const o = byId.get(r.id); return [o.societyName, parkingLevel(o.parking)].filter(Boolean).join(' '); }))]}));
-  return {planned: toPlan.length, late: result.filter(r => r.late && toPlan.some(o => o.id === r.id)).length, captains: summary};
+  const lateJobs = result.filter(r => r.late && !r.kept).map(r => { const o = byId.get(r.id); return `${o.customerFirstName ?? ''} ${o.plate ?? ''}`.trim(); });
+  return {planned: toPlan.length, late: lateJobs.length, lateJobs, captains: summary};
 }
 
 // ---------- reassignment, leave and missed jobs ----------
@@ -571,12 +646,22 @@ export async function reassignPayrollJob(s, orderId, {reason, excludeCaptainId})
 async function moveToNextDay(s, orderId, reason) {
   const ref = s.db.doc(`orders/${orderId}`);
   const cfg = await config(s);
-  let newId = null, o = null;
+  let newId = null, o = null, merged = null;
   await s.db.runTransaction(async tx => {
     o = (await tx.get(ref)).data();
     if (!o || !unstarted(o)) return;
     const day = nextDay(o.day), society = (cfg.societies ?? []).find(x => x.id === o.societyId);
     newId = `${orderId.replace(/_c\d+$/, '')}_c${(o.carryCount ?? 0) + 1}`;
+    // 15 Dec 2026 (audit A12): if this vehicle already has a wash planned the next day, do not
+    // add a second visit; the missed job is closed and the admin is told.
+    const regular = o.payrollCustomerId && o.plate ? await tx.get(s.db.doc(`orders/${jobId(o.payrollCustomerId, o.plate, day)}`)) : null;
+    if (regular?.exists && !['cancelled', 'missed'].includes(regular.data().status)) {
+      const prevCap = o.captainId ? await tx.get(s.db.doc(`captains/${o.captainId}`)) : null;
+      if (prevCap?.exists) tx.update(prevCap.ref, {activeJobCount: Math.max(0, (prevCap.data().activeJobCount ?? 1) - 1), updatedAt: stamp()});
+      tx.update(ref, {status: 'missed', missedReason: reason, missedAt: stamp(), carriedTo: regular.id, mergedIntoNextVisit: true, updatedAt: stamp()});
+      newId = null; merged = regular.id;
+      return;
+    }
     const prev = o.captainId ? await tx.get(s.db.doc(`captains/${o.captainId}`)) : null;
     if (prev?.exists) tx.update(prev.ref, {activeJobCount: Math.max(0, (prev.data().activeJobCount ?? 1) - 1), updatedAt: stamp()});
     tx.update(ref, {status: 'missed', missedReason: reason, missedAt: stamp(), carriedTo: newId, updatedAt: stamp()});
@@ -588,7 +673,8 @@ async function moveToNextDay(s, orderId, reason) {
       workdayEndAt: Timestamp.fromMillis(istMillis(day, 0) + workdayEnd(cfg, society, o) * 3600000), evidence: {}, createdAt: stamp(), updatedAt: stamp()});
   });
   if (newId) await alert(s, {kind: 'movedNextDay', orderId: newId, day: nextDay(o.day), message: `${o.customerFirstName} (${o.plate}) moved to ${nextDay(o.day)}: ${reason}. Tell the customer on WhatsApp.`});
-  return newId;
+  if (merged) await alert(s, {kind: 'movedNextDay', orderId, day: nextDay(o.day), message: `${o.customerFirstName} (${o.plate}) was missed: ${reason}. A wash is already planned for ${nextDay(o.day)}, so no extra visit was added. Tell the customer on WhatsApp.`});
+  return newId ?? merged;
 }
 
 // Captain app: "Can't do this job".

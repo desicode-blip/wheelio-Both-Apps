@@ -1570,6 +1570,18 @@ class CaptainStore extends ChangeNotifier {
   /// to where the Captain is (or the previous car) goes first. Times are never changed.
   List<Map<String, dynamic>> jobRoute(List<Map<String, dynamic>> orders, dynamic from) {
     DateTime t(Map o, String k) => _date(o[k]) ?? DateTime.now();
+    // 15 Dec 2026 (Aman, audit A09): payroll jobs follow the admin's day plan exactly
+    // (planned time, then plan order), not the customer's window or distance.
+    if (orders.isNotEmpty && orders.every((o) => o['operatingModel'] == 'payroll')) {
+      int planned(Map o) => (o['plannedMinute'] as num?)?.toInt() ?? ((o['plannedHour'] as num?)?.toInt() ?? (o['startHour'] as num? ?? 0).toInt()) * 60;
+      return [...orders]..sort((a, b) {
+        final day = (a['day'] as String? ?? '').compareTo(b['day'] as String? ?? '');
+        if (day != 0) return day;
+        final at = planned(a).compareTo(planned(b));
+        if (at != 0) return at;
+        return ((a['planSeq'] as num?) ?? 999).compareTo((b['planSeq'] as num?) ?? 999);
+      });
+    }
     final sorted = [...orders]..sort((a, b) => t(a, 'slotStart').compareTo(t(b, 'slotStart')));
     (double, double)? at(dynamic p) => p is Map && p['latitude'] is num && p['longitude'] is num ? ((p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()) : null;
     double gap((double, double)? a, (double, double)? b) {
@@ -1594,7 +1606,10 @@ class CaptainStore extends ChangeNotifier {
   Job _orderJob(Map<String, dynamic> o, JobStatus status) {
     final extras = JobExtras.fromOrder(o), slot = _date(o['slotStart']) ?? DateTime.now(), end = _date(o['slotEnd']) ?? slot;
     // 6 Dec (Aman): the customer's exact booked start, when given, not the rounded hour.
-    final start = extras.startMinute == null ? slot : DateTime(slot.year, slot.month, slot.day).add(Duration(minutes: extras.startMinute!));
+    // 15 Dec 2026: a payroll job shows the time the admin planned it for.
+    final plannedAt = o['operatingModel'] == 'payroll' ? (o['plannedMinute'] as num?)?.toInt() ?? ((o['plannedHour'] as num?)?.toInt() == null ? null : (o['plannedHour'] as num).toInt() * 60) : null;
+    final startMinute = plannedAt ?? extras.startMinute;
+    final start = startMinute == null ? slot : DateTime(slot.year, slot.month, slot.day).add(Duration(minutes: startMinute));
     final day = startOfDay(start).difference(startOfDay(DateTime.now())).inDays;
     return Job(
       id: o['id'] as String,
@@ -1605,7 +1620,7 @@ class CaptainStore extends ChangeNotifier {
       tower: o['tower'] as String? ?? '',
       floor: o['floor'] as String? ?? '',
       slot: o['parking'] as String? ?? '',
-      window: _window(start.hour, end.hour),
+      window: _window(plannedAt != null ? slot.hour : start.hour, end.hour),
       time: '${start.hour}:${start.minute.toString().padLeft(2,'0')}',
       distance: o['distanceMetres'] is num ? (o['distanceMetres'] as num)>=1000?'${((o['distanceMetres'] as num)/1000).toStringAsFixed(1)} km':'${(o['distanceMetres'] as num).round()} m' : '—',
       status: status,

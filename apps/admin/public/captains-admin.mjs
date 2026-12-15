@@ -18,10 +18,10 @@ const initials = n => (n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.
 const phoneText = p => { const d = String(p ?? '').replace(/\D/g, ''); return d.length >= 12 && d.startsWith('91') ? `+91 ${d.slice(2, 7)} ${d.slice(7)}` : (p || '—'); };
 const norm = v => String(v ?? '').trim().toLowerCase();
 export const STATUS = {
-  online: ['Online', 'ok', '●'], active: ['Active', 'ok', '✓'], paused: ['Paused', 'warn', 'Ⅱ'], underReview: ['Awaiting review', 'info', '◷'],
+  online: ['Online', 'ok', '●'], active: ['Active', 'ok', '✓'], invited: ['Not signed in yet', 'info', '✉'], paused: ['Paused', 'warn', 'Ⅱ'], underReview: ['Awaiting review', 'info', '◷'],
   changesRequested: ['Corrections asked', 'warn', '!'], notSubmitted: ['Not submitted', 'grey', '…'], deactivated: ['Deactivated', 'bad', '✕'],
 };
-const STATUS_FILTERS = [['all', 'All statuses'], ['working', 'Active (incl. online)'], ['online', 'Online now'], ['underReview', 'Awaiting review'],
+const STATUS_FILTERS = [['all', 'All statuses'], ['working', 'Active (incl. online)'], ['invited', 'Not signed in yet'], ['online', 'Online now'], ['underReview', 'Awaiting review'],
   ['changesRequested', 'Corrections asked'], ['paused', 'Paused'], ['notSubmitted', 'Not submitted'], ['deactivated', 'Deactivated']];
 
 /** Pure filter, exported for tests. */
@@ -29,7 +29,7 @@ export function filterCaptains(list, {q = '', locality = '', status = 'all', emp
   const query = norm(q), digits = q.replace(/\D/g, '');
   return list.filter(c => {
     if (employment !== 'all' && c.employment !== employment) return false;
-    if (status === 'working' ? !['active', 'online'].includes(c.status) : status !== 'all' && c.status !== status) return false;
+    if (status === 'working' ? !['active', 'online', 'invited'].includes(c.status) : status !== 'all' && c.status !== status) return false;
     if (locality && !c.localities.some(l => norm(l) === norm(locality))) return false;
     if (!query) return true;
     return norm(c.name).includes(query) || norm(c.code).includes(query) || norm(c.id) === query || (digits.length >= 3 && String(c.phone).replace(/\D/g, '').includes(digits));
@@ -62,7 +62,7 @@ export function initCaptains({call, message, root, getModel, onManage}) {
     if (model === 'payroll') {
       const jobs = mine.reduce((a, c) => a + c.today.total, 0), done = mine.reduce((a, c) => a + c.today.done, 0);
       return h('div', {class: 'kpis'},
-        tile('Payroll Captains', count(c => ['active', 'online', 'paused'].includes(c.status)), '', jump('all')),
+        tile('Payroll Captains', count(c => ['active', 'online', 'paused', 'invited'].includes(c.status)), '', jump('all')),
         tile('Working today', count(c => c.today.total > 0)),
         tile('Jobs planned today', jobs), tile('Finished today', done, done && done === jobs ? 'ok-kpi' : ''));
     }

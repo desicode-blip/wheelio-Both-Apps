@@ -8,6 +8,8 @@ export const captainCode=(id,c)=>c?.captainCode??('CA-'+id.replace(/[^A-Za-z0-9]
 export function directoryStatus(c){
   if(c.deactivated===true)return 'deactivated';
   if(c.pausedAt)return 'paused';
+  // 15 Dec 2026: added from the admin portal, has not signed in to the Captain app yet.
+  if(c.pendingSignIn===true)return 'invited';
   if(c.approved===true)return c.online===true?'online':'active';
   return c.kycStatus??'notSubmitted';
 }
@@ -31,7 +33,7 @@ export async function listCaptainDirectory(s,auth){
     const places=ids.map(id=>societies.get(id)).filter(Boolean);
     const localities=[...new Set([c.serviceArea?.label,...places.map(p=>p.area),...places.map(p=>p.name)].filter(Boolean))];
     return {id:d.id,code:captainCode(d.id,c),name:c.name??'',phone:c.phone??'',status:directoryStatus(c),kycStatus:c.kycStatus??'notSubmitted',
-      employment:c.employment??'marketplace',online:c.online===true,approved:c.approved===true,
+      employment:c.employment??'marketplace',online:c.online===true,approved:c.approved===true,pendingSignIn:c.pendingSignIn===true,
       area:c.serviceArea?.label??places.map(p=>p.name).join(', '),localities,radiusKm:c.serviceArea?.radiusKm??null,
       today:count.get(d.id)??{total:0,done:0},submittedAt:millis(c.submittedAt),updatedAt:millis(c.updatedAt)};
   }).sort((a,b)=>(a.name||'~').localeCompare(b.name||'~'));

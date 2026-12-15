@@ -427,7 +427,21 @@ class _CaptainHomeState extends State<CaptainHome> {
                         ],
                       ),
                     ),
-                  ] else if (!store.online && !hasPlan)
+                  ] else if (store.payrollCaptain && !hasPlan)
+                    // 15 Dec 2026 (Aman): a payroll Captain never goes online; the team plans their day.
+                    Padding(
+                      padding: const EdgeInsets.only(top: 34),
+                      child: Column(
+                        children: [
+                          const WIconView(WIcon.calendar, size: 34, color: WColor.secondary),
+                          const SizedBox(height: 8),
+                          WText(store.t('No jobs planned for today yet', 'आज के लिए अभी कोई काम नहीं', 'ఈరోజుకి ఇంకా పనులు లేవు'), WType.section, weight: semibold),
+                          const SizedBox(height: 8),
+                          WText(store.t('Jobs the WashKrew team plans for you show up here by themselves.', 'WashKrew टीम जो काम देगी, वो यहाँ अपने आप दिखेंगे।', 'WashKrew టీమ్ ఇచ్చే పనులు ఇక్కడ ఆటోమేటిక్‌గా కనిపిస్తాయి.'), WType.body),
+                        ],
+                      ),
+                    )
+                  else if (!store.online && !hasPlan)
                     Padding(
                       padding: const EdgeInsets.only(top: 34),
                       child: Column(
@@ -446,7 +460,7 @@ class _CaptainHomeState extends State<CaptainHome> {
           ),
           if (store.online && !store.lowSignal && !(limitReached && store.signedUp))
             _LiveStrip(text: store.t('Online · Looking for jobs near you', 'ऑनलाइन · आपके पास काम ढूँढ रहे हैं', 'ఆన్‌లైన్ · మీ దగ్గర పనులు వెతుకుతున్నాం')),
-          if (!store.online && !hasPlan)
+          if (!store.online && !hasPlan && !store.payrollCaptain)
             WFooter(
               child: WButton(store.t('Go online', 'ऑनलाइन जाएं', 'ఆన్‌లైన్‌కి వెళ్ళండి'), icon: WIcon.power, size: ButtonSize.captain, onTap: () => _setOnline(true)),
             ),

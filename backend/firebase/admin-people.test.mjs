@@ -95,14 +95,23 @@ test('only approved admins with a recent Google sign-in can add people', async (
 // A first SMS sign-in in the Captain or Customer app (registerAccount), as the app calls it.
 const signIn = (s, uid, phone, role, name = '') => new WashKrewService({db: s.db, now: s.now}).register({uid, token: {phone_number: phone, auth_time: Math.floor(now / 1000)}}, {role, name});
 
-test('a new number gets an approved Captain invite that becomes their record at first sign-in', async () => {
+test('a new number gets an approved Captain record at once that moves to their account at first sign-in', async () => {
   const {s, db} = await setup();
   const r = await createAdminCaptain(s, admin(), captainInput());
   assert.equal(r.invited, true);
-  assert.equal(r.id, null);
-  assert.equal((await db.collection('captains').get()).size, 0, 'no record until they sign in');
+  // 15 Dec 2026: the Captain exists straight away (temporary id), so lists and the planner show them.
+  const temp = inviteKycKey('+919876543210');
+  assert.equal(r.id, temp);
+  const pending = (await db.doc(`captains/${temp}`).get()).data();
+  assert.equal(pending.approved, true);
+  assert.equal(pending.pendingSignIn, true);
+  assert.equal((await db.collection('notifications').get()).size, 0, 'no welcome until they sign in');
+  await assert.rejects(createAdminCaptain(s, admin(), captainInput()), /already added/);
   const invite = (await db.doc('adminInvites/captain_+919876543210').get()).data();
-  assert.equal(invite.captain.approved, true);
+  assert.equal(invite.captainId, temp);
+  // A job given to them before they sign in.
+  await db.doc('orders/j1').set({captainId: temp, captain: {id: temp, name: 'Ravi'}, status: 'onTheWay', operatingModel: 'payroll', day: '2026-12-16'});
+  await db.doc(`payrollLeave/${temp}_2026-12-20`).set({captainId: temp, day: '2026-12-20'});
   // The person signs in to the Captain app with an SMS code for the same number.
   const done = await signIn(s, 'u1', '+919876543210', 'captain');
   assert.equal(done.name, 'Ravi Kumar', 'the name typed by the admin is used');
@@ -122,6 +131,13 @@ test('a new number gets an approved Captain invite that becomes their record at 
   assert.deepEqual((await db.doc('users/u1').get()).data().roles, ['captain']);
   assert.equal((await db.doc('captains/u1').collection('applicationReviews').get()).size, 1);
   assert.equal((await db.doc('adminInvites/captain_+919876543210').get()).exists, false, 'the invite is used once');
+  assert.equal((await db.doc(`captains/${temp}`).get()).exists, false, 'the temporary record is gone');
+  const job = (await db.doc('orders/j1').get()).data();
+  assert.equal(job.captainId, 'u1', 'the job planned before sign-in is now in their app');
+  assert.equal(job.captain.id, 'u1');
+  assert.equal((await db.doc('payrollLeave/u1_2026-12-20').get()).data().captainId, 'u1');
+  assert.equal(c.pendingSignIn, undefined);
+  assert.equal((await db.collection('notifications').get()).size, 1, 'welcome message at sign-in');
   // Signing in again changes nothing.
   await signIn(s, 'u1', '+919876543210', 'captain');
   assert.equal((await db.doc('captains/u1').get()).data().approved, true);
@@ -159,12 +175,12 @@ test('a payroll Captain gets payroll features and their societies; bank payouts 
 test('any number of areas: typed names, Google places and societies; the first mapped place is the centre', async () => {
   const {s, db} = await setup();
   await createAdminCaptain(s, admin(), captainInput({societyIds: [], areas: [{label: 'Kondapur'}], radiusKm: 4}));
-  let c = (await db.doc('adminInvites/captain_+919876543210').get()).data().captain;
+  let c = (await db.doc(`captains/${inviteKycKey('+919876543210')}`).get()).data();
   assert.equal(c.serviceArea, undefined, 'a typed name alone: the Captain confirms it on the map');
   assert.deepEqual(c.adminArea, {label: 'Kondapur', radiusKm: 4, societyIds: [], places: [{label: 'Kondapur'}]});
   const areas = [{label: 'Kondapur'}, {label: 'Kondapur, Hyderabad', latitude: 17.46, longitude: 78.36, city: 'Hyderabad'}, {label: 'kondapur'}, {label: 'Narsingi', latitude: 17.39, longitude: 78.35}];
   const r = await createAdminCaptain(s, admin(), captainInput({phone: '9000000002', areas, radiusKm: 3}));
-  c = (await db.doc('adminInvites/captain_+919000000002').get()).data().captain;
+  c = (await db.doc(`captains/${inviteKycKey('+919000000002')}`).get()).data();
   assert.deepEqual(c.serviceArea.center, {latitude: 17.46, longitude: 78.36});
   assert.equal(c.serviceArea.label, 'Kondapur');
   assert.equal(c.adminArea.places.length, 3, 'duplicates are dropped');

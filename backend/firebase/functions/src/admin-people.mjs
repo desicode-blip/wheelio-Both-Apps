@@ -65,6 +65,7 @@ export async function getAdminHome(s, auth) {
     s.db.collection('coverageLocations').limit(400).get(),
     s.db.collection('adminInvites').limit(500).get(),
   ]);
+  if (invites.docs.some(d => d.data().role === 'captain' && !d.data().captainId && d.data().captain)) await upgradeCaptainInvites(s, invites.docs);
   const team = captains.docs.filter(d => !d.data().deactivated && !d.data().deletionStatus && (d.data().employment ?? 'marketplace') === model);
   const names = new Map(captains.docs.map(d => [d.id, d.data().name ?? '']));
   const jobs = orders.docs.map(d => ({id: d.id, o: d.data()}))
@@ -207,7 +208,7 @@ export async function createAdminCaptain(s, auth, data = {}) {
   if (data.prepare === true) {
     const uid = await profileFor(s, phone);
     if (uid && (await s.db.doc(`captains/${uid}`).get()).exists) fail('already-exists', 'This phone number already has a Captain account. Find them on Captains.');
-    if (!uid && (await inviteRef(s, 'captain', phone).get()).exists) fail('already-exists', 'This number was already added as a Captain. They are approved when they first sign in.');
+    if (!uid && ((await inviteRef(s, 'captain', phone).get()).exists || (await s.db.doc(`captains/${inviteKycKey(phone)}`).get()).exists)) fail('already-exists', 'This number was already added as a Captain. Find them on Captains.');
     return {kycKey: uid ?? inviteKycKey(phone)};
   }
   const name = text(data.name, 2, 80, 'the name');
@@ -245,13 +246,19 @@ export async function createAdminCaptain(s, auth, data = {}) {
   };
   const reviewId = randomUUID();
   if (!uid) {
-    const ref = inviteRef(s, 'captain', phone);
+    // 15 Dec 2026 (Aman: "admin portal and Captain app must sync"): the Captain record is
+    // created NOW under a temporary id (captains/inv_…), so the Captain shows in Captains, the
+    // day planner and Home at once and can be given jobs before ever opening the app. At their
+    // first SMS sign-in, registerAccount moves the record and every job to their real account.
+    const ref = inviteRef(s, 'captain', phone), placeholderId = inviteKycKey(phone), captainRef = s.db.doc(`captains/${placeholderId}`);
     await s.db.runTransaction(async tx => {
-      if ((await tx.get(ref)).exists) fail('already-exists', 'This number was already added as a Captain. They are approved when they first sign in.');
-      tx.set(ref, {role: 'captain', phone, name, captain: record, reviewer, createdBy: reviewer.email, createdAt: stamp()});
-      tx.create(s.db.doc(`adminAdditions/${reviewId}`), {kind: 'captain', invited: true, employment, reviewer: reviewer.email, createdAt: stamp()});
+      const [invite, existing, samePhone] = await Promise.all([tx.get(ref), tx.get(captainRef), tx.get(s.db.collection('captains').where('phone', '==', phone).limit(1))]);
+      if (invite.exists || existing.exists || !samePhone.empty) fail('already-exists', 'This number was already added as a Captain. Find them on Captains.');
+      tx.set(ref, {role: 'captain', phone, name, captainId: placeholderId, reviewer, createdBy: reviewer.email, createdAt: stamp()});
+      writeCaptain(tx, s, placeholderId, {...record, pendingSignIn: true}, reviewer, reviewId, cfg, {notify: false});
+      tx.create(s.db.doc(`adminAdditions/${reviewId}`), {kind: 'captain', invited: true, captainId: placeholderId, employment, reviewer: reviewer.email, createdAt: stamp()});
     });
-    return {id: null, invited: true, employment, areaSet: !!serviceArea || employment === 'payroll'};
+    return {id: placeholderId, invited: true, pending: true, employment, areaSet: !!serviceArea || employment === 'payroll'};
   }
   const captainRef = s.db.doc(`captains/${uid}`), userRef = s.db.doc(`users/${uid}`);
   await s.db.runTransaction(async tx => {
@@ -266,26 +273,79 @@ export async function createAdminCaptain(s, auth, data = {}) {
   return {id: uid, invited: false, employment, areaSet: !!serviceArea || employment === 'payroll'};
 }
 
-function writeCaptain(tx, s, uid, record, reviewer, reviewId, cfg) {
+function writeCaptain(tx, s, uid, record, reviewer, reviewId, cfg, {notify = true} = {}) {
   const ref = s.db.doc(`captains/${uid}`);
   tx.set(ref, {...record, ...(record.serviceArea ? {serviceArea: {...record.serviceArea, updatedAt: stamp()}} : {}),
     addedByAdmin: {...record.addedByAdmin, at: stamp()}, payoutReviewedAt: stamp(), approvedAt: stamp(), reviewedAt: stamp(), createdAt: stamp(), updatedAt: stamp()});
   tx.create(ref.collection('applicationReviews').doc(reviewId), {decision: 'approve', reason: 'Added and approved by WashKrew admin.', issues: [], societyIds: record.societyIds, reviewer, addedByAdmin: true, identityReviewed: true, payoutReviewed: true, createdAt: stamp()});
+  if (notify) welcome(tx, s, uid, record, reviewId);
+  if (areaPolicy(cfg) && record.serviceArea) signal(tx, s);
+}
+function welcome(tx, s, uid, record, reviewId) {
   tx.create(s.db.doc(`notifications/${reviewId}`), {recipientId: uid, role: 'captain', category: 'account', kind: 'applicationReview', title: 'You’re approved! Welcome to WashKrew',
     body: record.employment === 'payroll' ? 'Open WashKrew Captain to see the jobs planned for you.' : 'Open WashKrew Captain, confirm your area and hours, and go online to get jobs near you.', read: false, createdAt: stamp()});
-  if (areaPolicy(cfg) && record.serviceArea) signal(tx, s);
 }
 
 /**
- * Called inside registerAccount's transaction (reads already done by the caller): turns an
- * admin invite into the signed-in person's records. Returns the invite's name, or ''.
+ * Called inside registerAccount's transaction. Reads everything it needs first (Firestore
+ * transactions need every read before the first write) and returns a function that writes.
+ * 15 Dec 2026: an admin-added Captain already has a record under a temporary id
+ * (invite.captainId). Linking moves that record, its review history, every job assigned to
+ * it and its leave days to the person's real account, then deletes the temporary record.
  */
-export function applyInvite(tx, s, {uid, role, invite, captainExists, cfg}) {
+export async function readInviteLink(tx, s, {role, invite}) {
+  if (role !== 'captain' || !invite?.exists || !invite.data().captainId) return null;
+  const tempId = invite.data().captainId, tempRef = s.db.doc(`captains/${tempId}`);
+  const [temp, reviews, jobs, leave] = await Promise.all([
+    tx.get(tempRef), tx.get(tempRef.collection('applicationReviews')),
+    tx.get(s.db.collection('orders').where('captainId', '==', tempId).limit(400)),
+    tx.get(s.db.collection('payrollLeave').where('captainId', '==', tempId).limit(100)),
+  ]);
+  return {tempId, temp, reviews, jobs, leave};
+}
+export function applyInvite(tx, s, {uid, role, invite, captainExists, existingCaptain, cfg, link}) {
   if (!invite?.exists) return '';
   const v = invite.data();
   tx.delete(invite.ref);
-  if (role === 'captain' && !captainExists && v.captain) writeCaptain(tx, s, uid, {...v.captain, phone: v.phone}, v.reviewer ?? {email: v.createdBy}, randomUUID(), cfg);
-  tx.create(s.db.doc(`adminAdditions/${randomUUID()}`), {kind: role, accountId: uid, inviteUsed: true, createdAt: stamp()});
+  if (link?.temp?.exists) {
+    const {pendingSignIn, createdAt, ...record} = link.temp.data();
+    const captainRef = s.db.doc(`captains/${uid}`);
+    // A person who had already started an application keeps their own uploads; the admin's
+    // approval, area, payout and employment win.
+    tx.set(captainRef, {...record, ...(captainExists ? {} : {createdAt: createdAt ?? stamp()}), phone: v.phone, linkedAt: stamp(), linkedFrom: link.tempId, updatedAt: stamp()}, {merge: true});
+    for (const r of link.reviews.docs) { tx.set(captainRef.collection('applicationReviews').doc(r.id), r.data()); tx.delete(r.ref); }
+    for (const j of link.jobs.docs) {
+      const o = j.data();
+      tx.update(j.ref, {captainId: uid, ...(o.captain ? {captain: {...o.captain, id: uid}} : {}), updatedAt: stamp()});
+    }
+    for (const l of link.leave.docs) { tx.set(s.db.doc(`payrollLeave/${uid}_${l.data().day}`), {...l.data(), captainId: uid}); tx.delete(l.ref); }
+    tx.delete(link.temp.ref);
+    welcome(tx, s, uid, record, randomUUID());
+  } else if (role === 'captain' && !captainExists && v.captain) {
+    // Invites made on 14 Dec, before temporary records existed.
+    writeCaptain(tx, s, uid, {...v.captain, phone: v.phone}, v.reviewer ?? {email: v.createdBy}, randomUUID(), cfg);
+  }
+  tx.create(s.db.doc(`adminAdditions/${randomUUID()}`), {kind: role, accountId: uid, inviteUsed: true, ...(link ? {linkedFrom: link.tempId, jobsMoved: link.jobs.size} : {}), createdAt: stamp()});
   return v.name ?? '';
 }
 export const inviteFor = (s, role, phone) => inviteRef(s, role, phone);
+
+// 15 Dec 2026: Captain invites saved on 14 Dec (before temporary records) get their record now,
+// so they appear in Captains and the planner too. Safe to run again: it skips converted ones.
+export async function upgradeCaptainInvites(s, invites) {
+  let upgraded = 0;
+  for (const d of invites) {
+    const v = d.data();
+    if (v.role !== 'captain' || v.captainId || !v.captain) continue;
+    const placeholderId = inviteKycKey(v.phone), captainRef = s.db.doc(`captains/${placeholderId}`);
+    const cfg = await s.config();
+    await s.db.runTransaction(async tx => {
+      const [invite, existing] = await Promise.all([tx.get(d.ref), tx.get(captainRef)]);
+      if (!invite.exists || invite.data().captainId) return;
+      if (!existing.exists) writeCaptain(tx, s, placeholderId, {...v.captain, phone: v.phone, kycKey: v.captain.kycKey ?? placeholderId, pendingSignIn: true}, v.reviewer ?? {email: v.createdBy}, randomUUID(), cfg, {notify: false});
+      tx.update(d.ref, {captainId: placeholderId});
+      upgraded++;
+    });
+  }
+  return upgraded;
+}

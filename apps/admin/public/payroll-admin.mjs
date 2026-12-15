@@ -96,7 +96,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     alertTimer = setInterval(refreshAlertCount, 60000);
     refreshAlertCount();
   }
-  function hide() { generation++; clearInterval(alertTimer); root.hidden = true; put(root); }
+  function hide() { generation++; clearInterval(alertTimer); clearInterval(plannerTimer); root.hidden = true; put(root); }
 
   function render() {
     const payroll = overview.model === 'payroll';
@@ -120,22 +120,51 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
   // 10 Dec 2026 (Aman): pick one Captain (or see everyone), drag customers or a whole
   // parking-level group onto their day, or let Smart plan group the day so each Captain
   // finishes one basement level before moving to the next.
-  let plannerCaptain = '';
-  async function planner(body) {
+  let plannerCaptain = '', plannerTimer = null;
+  // 15 Dec 2026 (Aman: "slows down", "must sync with the Captain app"): the planner loads the day
+  // once, then each drag or pick updates the screen at once (no full reload after every move),
+  // and it refreshes itself every 30 seconds so Captain progress (arrived, washing, done) shows up.
+  const minuteLabel = m => `${(Math.floor(m / 60) % 12) || 12}:${String(m % 60).padStart(2, '0')} ${Math.floor(m / 60) < 12 ? 'AM' : 'PM'}`;
+  const plannedAt = j => j.plannedMinute ?? (j.plannedHour != null ? j.plannedHour * 60 : null);
+  async function planner(body, {quiet = false} = {}) {
+    clearInterval(plannerTimer);
+    if (!quiet) put(body, h('div', {className: 'loader'}, h('span', {className: 'spin'}), h('span', {}, 'Loading the day…')));
+    let day;
+    try { day = await call('getPayrollDay', {day: plannerDay}); }
+    catch (e) { if (!quiet) put(body, h('p', {className: 'error'}, e.message || 'The day could not be loaded.')); return; }
+    if (tab !== 'planner' || !body.isConnected && quiet) return;
+    day.jobs = day.jobs.filter(j => j.status !== 'cancelled');
+    drawPlanner(body, day);
+    plannerTimer = setInterval(() => { if (tab === 'planner' && body.isConnected && !document.querySelector('.job.dragging')) planner(body, {quiet: true}); else clearInterval(plannerTimer); }, 30000);
+  }
+  function drawPlanner(body, day) {
     const date = h('input', {type: 'date', value: plannerDay, onchange: () => { plannerDay = date.value; planner(body); }});
     const prev = h('button', {onclick: () => { plannerDay = shift(plannerDay, -1); planner(body); }, 'aria-label': 'Previous day'}, '‹');
     const next = h('button', {onclick: () => { plannerDay = shift(plannerDay, 1); planner(body); }, 'aria-label': 'Next day'}, '›');
-    put(body, h('p', {className: 'muted'}, 'Loading…'));
-    let day;
-    try { day = await call('getPayrollDay', {day: plannerDay}); }
-    catch (e) { body.lastChild.textContent = e.message; return; }
     if (plannerCaptain && !day.captains.some(c => c.id === plannerCaptain)) plannerCaptain = '';
-    const who = h('select', {'aria-label': 'Show Captain', onchange: () => { plannerCaptain = who.value; planner(body); }},
-      h('option', {value: ''}, 'All Captains'), day.captains.map(c => h('option', {value: c.id, selected: c.id === plannerCaptain}, c.name + (c.onLeave ? ' (on leave)' : ''))));
+    const capLabel = c => c.name + (c.onLeave ? ' (on leave)' : c.paused ? ' (paused)' : c.pendingSignIn ? ' (not signed in yet)' : '');
+    const canTake = c => !c.onLeave && !c.paused;
+    const who = h('select', {'aria-label': 'Show Captain', onchange: () => { plannerCaptain = who.value; drawPlanner(body, day); }},
+      h('option', {value: ''}, 'All Captains'), day.captains.map(c => h('option', {value: c.id, selected: c.id === plannerCaptain}, capLabel(c))));
     const smart = async replanAll => {
       const r = await run(() => call('smartPlanPayrollDay', {day: plannerDay, replanAll, ...(plannerCaptain ? {captainIds: [plannerCaptain]} : {})}));
-      if (r) message(r.planned ? `Smart plan placed ${r.planned} job(s). ` + r.captains.filter(c => c.jobs).map(c => `${c.name}: ${c.places.join(', ') || c.jobs + ' job(s)'}`).join(' · ') + (r.late ? ` ${r.late} may run past the customer's window.` : '') : 'Nothing left to plan.');
+      if (r) message(r.planned ? `Smart plan placed ${r.planned} job(s). ` + r.captains.filter(c => c.jobs).map(c => `${c.name}: ${c.places.join(', ') || c.jobs + ' job(s)'}`).join(' · ') + (r.late ? ` Past the customer's window: ${r.lateJobs?.join(', ') || r.late + ' job(s)'}. Move them or tell the customer.` : '') : 'Nothing left to plan.');
       planner(body);
+    };
+    // One move: save, then update this screen only. A failed save puts the job back.
+    const assign = async (job, captainId, minute) => {
+      const before = {...job};
+      const cap = day.captains.find(c => c.id === captainId);
+      Object.assign(job, {captainId, status: captainId ? 'onTheWay' : 'planned', plannedMinute: captainId ? minute : null, plannedHour: captainId && minute != null ? Math.floor(minute / 60) : null, planSeq: null});
+      drawPlanner(body, day);
+      try { await call('assignPayrollJob', {orderId: job.id, captainId: captainId || null, plannedMinute: captainId ? minute : null}); return true; }
+      catch (e) { Object.assign(job, before); drawPlanner(body, day); message(e.message || 'Not saved.', true); return false; }
+      finally { if (cap?.pendingSignIn && captainId) message(`Planned for ${cap.name}. They see it as soon as they sign in to the Captain app with their number.`); }
+    };
+    // Next free time in an hour for this Captain: 20 minutes per job, so the Captain's list keeps the order you dropped them in.
+    const nextMinute = (captainId, hour) => {
+      const taken = day.jobs.filter(j => j.captainId === captainId && plannedAt(j) != null).map(plannedAt);
+      let m = hour * 60; while (taken.includes(m) && m < hour * 60 + 59) m += 20; return Math.min(m, hour * 60 + 59);
     };
     const end = overview.settings.workdayEndHour ?? 23;
     const hoursList = []; for (let x = 5; x < end; x++) hoursList.push(x);
@@ -145,31 +174,28 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       el.ondragleave = () => el.classList.remove('over');
       el.ondrop = async e => {
         e.preventDefault(); el.classList.remove('over');
-        const list = ids(e); if (!list.length) return;
-        for (const orderId of list) await run(() => call('assignPayrollJob', {orderId, captainId, plannedHour: hour ?? null}));
-        planner(body);
+        for (const orderId of ids(e)) { const job = day.jobs.find(j => j.id === orderId); if (job) await assign(job, captainId, captainId ? nextMinute(captainId, hour ?? job.startHour) : null); }
       };
     };
     const card = job => {
-      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay'].includes(job.status);
+      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay'].includes(job.status), at = plannedAt(job);
       const c = h('div', {className: 'job ' + status.cls, draggable: String(movable), dataset: {id: job.id}},
-        h('strong', {}, `${job.planSeq && job.captainId ? job.planSeq + '. ' : ''}${job.customerName} · ${job.plate}`),
+        h('strong', {}, `${job.captainId && at != null ? minuteLabel(at) + ' · ' : ''}${job.customerName} · ${job.plate}`),
         h('small', {}, `${job.societyName}${job.tower ? ' · ' + job.tower : ''}${job.parking ? ' · ' + job.parking : ''}`),
-        h('small', {}, `${hourLabel(job.startHour)} to ${hourLabel(job.endHour)} · ${WASH_NAMES[job.washKind] ?? job.washKind}`),
+        h('small', {}, `Customer window ${hourLabel(job.startHour)} to ${hourLabel(job.endHour)} · ${WASH_NAMES[job.washKind] ?? job.washKind}`),
         h('span', {className: 'status'}, status.label), job.carriedFrom ? h('span', {className: 'status'}, 'Moved from yesterday') : null);
-      c.ondragstart = e => { e.stopPropagation(); e.dataTransfer.setData('text/plain', job.id); };
+      c.ondragstart = e => { e.stopPropagation(); c.classList.add('dragging'); e.dataTransfer.setData('text/plain', job.id); };
+      c.ondragend = () => c.classList.remove('dragging');
       // Keyboard and phone fallback for drag and drop.
       if (movable) {
-        const pick = h('select', {'aria-label': 'Assign to', onchange: async () => {
-          await run(() => call('assignPayrollJob', {orderId: job.id, captainId: pick.value || null, plannedHour: pick.value ? job.startHour : null}));
-          planner(body);
-        }}, h('option', {value: ''}, 'Unassigned'), day.captains.filter(x => !x.onLeave).map(x => h('option', {value: x.id, selected: x.id === job.captainId}, x.name)));
+        const pick = h('select', {'aria-label': 'Assign to', onchange: () => assign(job, pick.value || null, pick.value ? nextMinute(pick.value, job.startHour) : null)},
+          h('option', {value: ''}, 'Unassigned'), day.captains.filter(x => canTake(x) || x.id === job.captainId).map(x => h('option', {value: x.id, selected: x.id === job.captainId}, capLabel(x))));
         c.append(pick);
       }
       return c;
     };
     // Left side: customers still to plan, grouped by place so a whole basement can be dragged at once.
-    const open = day.jobs.filter(j => !j.captainId);
+    const open = day.jobs.filter(j => !j.captainId && j.status !== 'missed');
     const groups = new Map();
     for (const j of open.sort((a, b) => a.startHour - b.startHour)) {
       const k = `${j.societyName}${j.level ? ' · ' + j.level : ''}`;
@@ -182,9 +208,8 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         const movable = jobs.filter(j => !j.arrivedAt);
         const head = h('div', {className: 'group-head', draggable: 'true', title: 'Drag the whole group'},
           h('strong', {}, name), h('small', {}, `${jobs.length} car${jobs.length === 1 ? '' : 's'}`),
-          target && !target.onLeave ? h('button', {className: 'small', onclick: async () => {
-            for (const j of movable) await run(() => call('assignPayrollJob', {orderId: j.id, captainId: target.id, plannedHour: j.startHour}));
-            planner(body);
+          target && canTake(target) ? h('button', {className: 'small', onclick: async () => {
+            for (const j of movable) await assign(j, target.id, nextMinute(target.id, j.startHour));
           }}, `Give to ${target.name.split(' ')[0]}`) : null);
         head.ondragstart = e => e.dataTransfer.setData('text/plain', movable.map(j => j.id).join(','));
         return h('div', {className: 'group'}, head, jobs.map(card));
@@ -197,14 +222,18 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         if (r?.reassigned) message(`${r.reassigned} job(s) moved to other Captains or the next day.`);
         planner(body);
       }}), h('span', {}, 'On leave'));
-      const mine = day.jobs.filter(j => j.captainId === cap.id).sort((a, b) => (a.planSeq ?? 999) - (b.planSeq ?? 999) || a.startHour - b.startHour);
+      const mine = day.jobs.filter(j => j.captainId === cap.id).sort((a, b) => (plannedAt(a) ?? a.startHour * 60) - (plannedAt(b) ?? b.startHour * 60) || (a.planSeq ?? 999) - (b.planSeq ?? 999));
       const levels = [...new Set(mine.map(j => [j.societyName, j.level].filter(Boolean).join(' ')))];
-      const col = h('div', {className: 'captain-col' + (cap.onLeave ? ' leave' : '') + (plannerCaptain ? ' wide' : '')},
-        h('div', {className: 'captain-head'}, h('strong', {}, cap.name), h('small', {}, `${mine.length} job(s)${levels.length ? ' · ' + levels.join(' → ') : ''}`), leave));
+      const done = mine.filter(j => jobStatus(j).cls === 'done').length;
+      const col = h('div', {className: 'captain-col' + (cap.onLeave || cap.paused ? ' leave' : '') + (plannerCaptain ? ' wide' : '')},
+        h('div', {className: 'captain-head'}, h('strong', {}, cap.name),
+          cap.pendingSignIn ? h('span', {className: 'status s-info', title: 'Added in admin. Jobs wait in the Captain app for their first sign-in.'}, 'Not signed in yet') : null,
+          cap.paused ? h('span', {className: 'status s-wait'}, 'Paused') : null,
+          h('small', {}, `${done}/${mine.length} done${levels.length ? ' · ' + levels.join(' → ') : ''}`), leave));
       for (const hour of hoursList) {
         const slot = h('div', {className: 'slot'}, h('small', {className: 'hour'}, hourLabel(hour)),
-          mine.filter(j => (j.plannedHour ?? j.startHour) === hour).map(card));
-        if (!cap.onLeave) drop(slot, cap.id, hour);
+          mine.filter(j => Math.floor((plannedAt(j) ?? j.startHour * 60) / 60) === hour).map(card));
+        if (canTake(cap)) drop(slot, cap.id, hour);
         col.append(slot);
       }
       return col;
@@ -212,9 +241,10 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     put(body,
       h('div', {className: 'tools planner-tools'}, prev, date, next, who,
         h('button', {className: 'primary', onclick: () => smart(false), title: 'Groups jobs by society and parking level (deepest basement first) so each Captain walks less'}, '✨ Smart plan'),
-        h('button', {onclick: () => smart(true)}, plannerCaptain ? 'Re-plan this Captain' : 'Re-plan everyone')),
-      h('p', {className: 'muted'}, plannerCaptain ? `Drag customers, or a whole group, onto ${target?.name ?? 'this Captain'}'s day.` : 'Drag customers onto a Captain. Smart plan groups each basement level together.'),
-      day.captains.length ? null : h('p', {className: 'notice'}, 'No payroll Captains yet. Mark an approved Captain as payroll in Settings and Captains.'),
+        h('button', {onclick: () => smart(true)}, plannerCaptain ? 'Re-plan this Captain' : 'Re-plan everyone'),
+        h('button', {onclick: () => planner(body), title: 'Load the latest from the Captain app'}, '↻ Refresh')),
+      h('p', {className: 'muted'}, (plannerCaptain ? `Drag customers, or a whole group, onto ${target?.name ?? 'this Captain'}'s day.` : 'Drag customers onto a Captain. Smart plan groups each basement level together.') + ' The Captain app shows the same order and times. This page updates every 30 seconds.'),
+      day.captains.length ? null : h('p', {className: 'notice'}, 'No payroll Captains yet. Add one with + Add Captain (choose Payroll).'),
       h('div', {className: 'planner'}, unassigned, h('div', {className: 'calendars'}, columns)));
   }
 
