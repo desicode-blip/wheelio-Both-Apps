@@ -179,3 +179,17 @@ test('every visit of a paid monthly plan goes to the payroll Captain',async()=>{
   assert.equal(o.captainId,'team1');assert.equal(o.status,'onTheWay');assert.equal(o.captainEmployment,'payroll');
   assert.equal((await offers(visits[0].id)).filter(f=>f.status==='pending').length,0,'no marketplace Captain is rung');
 });
+
+test('planner area check: societies, named places, nearby mapped places and the Captain\'s own map area',async()=>{
+  const {coversJob,captainArea}=await import('./functions/src/payroll.mjs');
+  const cfg={societies:[{id:'soc_phf',name:'Prestige High Fields',location:{latitude:17.40,longitude:78.40}},{id:'soc_mha',name:'My Home Avatar',location:{latitude:17.60,longitude:78.60}}]};
+  const phf={societyId:'soc_phf',societyName:'Prestige High Fields'},mha={societyId:'soc_mha',societyName:'My Home Avatar'};
+  assert.equal(coversJob({},mha,cfg),true,'no area saved: no warning');
+  assert.equal(captainArea({}).hasArea,false);
+  assert.equal(coversJob({societyIds:['soc_phf']},phf,cfg),true);
+  assert.equal(coversJob({societyIds:['soc_phf']},mha,cfg),false);
+  assert.equal(coversJob({adminArea:{places:[{label:'My Home Avatar, Narsingi'}]}},mha,cfg),true,'by name');
+  assert.equal(coversJob({adminArea:{places:[{label:'Gachibowli',latitude:17.41,longitude:78.40}]}},phf,cfg),true,'within 3 km');
+  assert.equal(coversJob({adminArea:{places:[{label:'Gachibowli',latitude:17.41,longitude:78.40}]}},mha,cfg),false);
+  assert.equal(coversJob({serviceArea:{center:{latitude:17.6,longitude:78.6},radiusKm:3}},mha,cfg),true,'Captain app map area');
+});

@@ -153,3 +153,54 @@ test('14 Dec: Add customer opens as a pop-up, marks missing fields red, and save
   assert.equal(document.querySelector('.modal'), null, 'the pop-up closes');
   assert.deepEqual(messages.at(-1), ['Customer added. Their jobs appear in the planner on their wash days.', false]);
 });
+
+test('15 Dec: up to 3 Captains side by side; a dragged job zooms a column to 15 minutes; off-window or off-area drops warn first', async () => {
+  const caps = ['A', 'B', 'C', 'D'].map((x, i) => ({id: 'cap' + x, name: `Captain ${x}`, onLeave: false, hasArea: true, areaLabel: i ? 'My Home Avatar' : 'Prestige High Fields'}));
+  const jobs = [{id: 'j1', status: 'planned', captainId: null, customerName: 'Ravi', plate: 'A1', societyName: 'Prestige High Fields', startHour: 7, endHour: 10, washKind: 'wetOutside', coveredBy: ['capA']}];
+  const calls = [];
+  const call = async (name, data) => { calls.push({name, data}); return name === 'getPayrollDay' ? {day: '2026-12-07', captains: caps, jobs}
+    : name === 'getPayrollOverview' ? {model: 'payroll', features: {}, societies: [], settings: {workdayEndHour: 23}, captains: []} : name === 'listPayrollAlerts' ? {alerts: []} : {ok: true}; };
+  portal = initPayroll({call, message: () => {}, root: document.getElementById('payroll-workspace')});
+  await portal.show(); await settle();
+  let cols = [...document.querySelectorAll('.captain-col')];
+  assert.deepEqual(cols.map(c => c.dataset.captain), ['capA', 'capB', 'capC']);
+  assert.match(document.querySelector('.captain-paging').textContent, /1–3 of 4 Captains/);
+  [...document.querySelectorAll('button')].find(b => b.textContent === 'Next Captains').click(); await settle();
+  assert.deepEqual([...document.querySelectorAll('.captain-col')].map(c => c.dataset.captain), ['capB', 'capC', 'capD']);
+  [...document.querySelectorAll('button')].find(b => b.textContent === 'Previous Captains').click(); await settle();
+  document.querySelector('[aria-label="Close Captain C"]').click(); await settle();
+  assert.deepEqual([...document.querySelectorAll('.captain-col')].map(c => c.dataset.captain), ['capA', 'capB']);
+  const who = document.querySelector('.planner-tools select');
+  who.value = 'capD'; who.dispatchEvent(new dom.window.Event('change')); await settle();
+  cols = [...document.querySelectorAll('.captain-col')];
+  assert.deepEqual(cols.map(c => c.dataset.captain), ['capA', 'capB', 'capD']);
+  // Drag-hover for a second: 15-minute slots; leave: hourly again.
+  const colA = cols[0];
+  colA.dispatchEvent(new dom.window.Event('dragenter', {bubbles: true}));
+  await new Promise(r => setTimeout(r, 1100));
+  assert.ok(colA.classList.contains('hover-zoom'));
+  assert.match(colA.querySelector('.snap-hint').textContent, /every 15 minutes/);
+  colA.dispatchEvent(new dom.window.Event('dragleave', {bubbles: true}));
+  await new Promise(r => setTimeout(r, 250));
+  assert.ok(!colA.classList.contains('hover-zoom'));
+  // Drop on 11:15 AM (outside 7–10 AM) for Captain A (covers it): one warning; Cancel keeps it unplanned.
+  const drop = el => { const e = new dom.window.Event('drop', {bubbles: true}); e.dataTransfer = {getData: () => 'j1'}; e.preventDefault = () => {}; el.dispatchEvent(e); };
+  drop(colA.querySelector('.quarter[data-minute="675"]')); await settle();
+  let modal = document.querySelector('.modal');
+  assert.ok(modal); assert.match(modal.textContent, /Ravi \(A1\) asked for 7 AM to 10 AM\. You are planning 11:15 AM\./);
+  assert.doesNotMatch(modal.textContent, /does not cover/);
+  [...modal.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); await settle();
+  assert.equal(calls.filter(c => c.name === 'assignPayrollJob').length, 0);
+  assert.ok(document.querySelector('.unassigned .job'));
+  // Captain B does not cover Prestige High Fields: both warnings; Plan anyway saves the exact minute.
+  drop(document.querySelector('.captain-col[data-captain="capB"] .quarter[data-minute="675"]')); await settle();
+  modal = document.querySelector('.modal');
+  assert.match(modal.textContent, /Captain B does not cover Prestige High Fields \(works in My Home Avatar\)\./);
+  [...modal.querySelectorAll('button')].find(b => b.textContent === 'Plan anyway').click(); await settle();
+  assert.deepEqual(calls.find(c => c.name === 'assignPayrollJob').data, {orderId: 'j1', captainId: 'capB', plannedMinute: 675});
+  // Inside the window with the covering Captain: no warning.
+  drop(document.querySelector('.captain-col[data-captain="capA"] .quarter[data-minute="450"]')); await settle();
+  assert.equal(document.querySelector('.modal'), null);
+  assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').at(-1).data, {orderId: 'j1', captainId: 'capA', plannedMinute: 450});
+  portal.hide();
+});

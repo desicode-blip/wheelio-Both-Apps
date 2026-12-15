@@ -298,3 +298,25 @@ a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);fo
 
 /* 15 Dec 2026: price grid */
 .grid-scroll{overflow-x:auto}.price-table input.price-in{width:84px;min-height:40px}.price-table td:first-child input{width:150px}.price-table .col-split{border-left:2px solid var(--line)}.switch-row{display:flex;gap:24px;flex-wrap:wrap;margin:4px 0 12px}
+/* 15 Dec 2026 (Aman): up to 3 Captains side by side; hourly, zooming to 15-minute slots on drag-hover. */
+.calendars{display:grid;grid-template-columns:repeat(var(--cols,1),minmax(230px,1fr));gap:12px;overflow-x:auto;align-items:start}
+.captain-col{min-width:0}.captain-title{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.icon-close{min-height:32px;width:32px;padding:0;border-radius:50%;line-height:1}
+.captain-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.captain-row .small{min-height:32px;padding:4px 10px;font-size:13px}
+.snap-hint{font-size:12px}.drop-hint{display:block;margin:-4px 0 8px}
+.captain-paging{display:inline-flex;align-items:center;gap:8px;margin-left:auto}
+.captain-col .quarters{display:flex;flex-wrap:wrap;gap:6px}
+.captain-col .quarter{display:contents}
+.captain-col .quarter .q-label{display:none}
+.captain-col .q-jobs{display:contents}
+.captain-col .q-jobs .job{flex:1 1 150px;min-width:0}
+.captain-col.zoom .quarters,.captain-col.hover-zoom .quarters{display:block}
+.captain-col.zoom .quarter,.captain-col.hover-zoom .quarter{display:flex;gap:6px;align-items:flex-start;min-height:44px;border-top:1px dotted var(--line);padding:4px 0;animation:quarter-in .25s cubic-bezier(.2,0,0,1)}
+.captain-col.zoom .quarter .q-label,.captain-col.hover-zoom .quarter .q-label{display:block;width:62px;flex:none;font-size:12px;color:var(--muted,#5e7087)}
+.captain-col.zoom .q-jobs,.captain-col.hover-zoom .q-jobs{display:flex;flex-wrap:wrap;gap:6px;flex:1}
+.captain-col.hover-zoom{border-color:#8ca7ff;box-shadow:0 0 0 2px #e0e9ff}
+.captain-col .quarter.over{background:#e0e9ff;outline:2px solid var(--blue);outline-offset:-2px}
+@keyframes quarter-in{from{opacity:.3;transform:scaleY(.6)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.captain-col .quarter{animation:none!important}}
+.plan-warning ul{margin:8px 0 16px;padding-left:20px;display:grid;gap:8px}.plan-warning .actions{display:flex;justify-content:flex-end;gap:8px}
+@media(max-width:900px){.calendars{grid-template-columns:1fr}}

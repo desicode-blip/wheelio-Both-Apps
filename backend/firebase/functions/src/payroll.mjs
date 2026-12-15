@@ -27,6 +27,8 @@ import {randomUUID} from 'node:crypto';
 import {requireCaptainReviewer} from './captain-review.mjs';
 import {relinkAfterSave} from './payroll-app.mjs';
 import {isAppBooking, assignmentFields, releaseAppBooking} from './app-dispatch.mjs';
+import {hasArea, covers} from './captain-area.mjs';
+import {validPosition, metresBetween} from './geography.mjs';
 
 export class PayrollError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -411,18 +413,44 @@ export async function generatePayrollDay(s, day) {
   return {created};
 }
 
+// 15 Dec 2026 (Aman): the planner warns when a job goes to a Captain outside their area.
+// A Captain's area: societies the admin gave them, other places (by name, or within 3 km of a
+// mapped place) and their own map area from the Captain app. No area saved = no warning.
+const PLACE_KM = 3;
+export function captainArea(c) {
+  const places = c.adminArea?.places ?? [];
+  return {hasArea: !!(c.societyIds?.length || places.length || hasArea(c)), societyIds: c.societyIds ?? [], places, mapped: hasArea(c)};
+}
+export function coversJob(c, o, cfg) {
+  const a = captainArea(c);
+  if (!a.hasArea) return true;
+  if (o.societyId && a.societyIds.includes(o.societyId)) return true;
+  const society = (cfg.societies ?? []).find(x => x.id === o.societyId);
+  const at = validPosition(o.coverageLocation) ? o.coverageLocation : validPosition(o.vehiclePosition) ? o.vehiclePosition : validPosition(society?.location) ? society.location : null;
+  if (at && covers(c, at)) return true;
+  const name = String(o.societyName ?? '').trim().toLowerCase();
+  return a.places.some(p => {
+    const label = String(p.label ?? '').trim().toLowerCase();
+    const head = label.split(',')[0].trim();
+    if (name && label && (label.includes(name) || (head.length >= 3 && name.includes(head)))) return true;
+    return at && validPosition(p) && metresBetween(p, at) <= PLACE_KM * 1000;
+  });
+}
+
 export async function getPayrollDay(s, auth, data) {
   await requireCaptainReviewer(s, auth);
   await requirePayrollModel(s);
   if (!isDay(data?.day)) fail('invalid-argument', 'Choose a date.');
   // Only today and future days get new jobs; past days are shown as they were.
   if (data.day >= istDay(s.now())) await generatePayrollDay(s, data.day);
-  const [jobs, captains, leave, app] = await Promise.all([
+  const [jobs, captains, leave, app, cfg] = await Promise.all([
     s.db.collection('orders').where('day', '==', data.day).where('operatingModel', '==', 'payroll').limit(500).get(),
     s.db.collection('captains').where('employment', '==', 'payroll').limit(100).get(),
     s.db.collection('payrollLeave').where('day', '==', data.day).limit(100).get(),
     s.db.collection('orders').where('day', '==', data.day).limit(1000).get(),
+    config(s),
   ]);
+  const working = captains.docs.filter(d => d.data().approved === true && !d.data().deactivated);
   const off = new Set(leave.docs.map(d => d.data().captainId));
   // 15 Dec 2026 (Aman): paid Customer app bookings for the day show on the planner too.
   const appJobs = app.docs.filter(d => isAppBooking(d.data()) && APP_PLANNER.includes(d.data().status));
@@ -430,8 +458,10 @@ export async function getPayrollDay(s, auth, data) {
     day: data.day,
     // 15 Dec 2026: only Captains who can work (approved, not closed); paused ones are shown greyed,
     // and ones added in admin who have not signed in yet are marked so the admin knows.
-    captains: captains.docs.filter(d => d.data().approved === true && !d.data().deactivated).map(d => ({id: d.id, name: d.data().name ?? 'Captain', onLeave: off.has(d.id),
-      paused: !!d.data().pausedAt || d.data().workStatus === 'blocked', pendingSignIn: d.data().pendingSignIn === true})),
+    captains: working.map(d => ({id: d.id, name: d.data().name ?? 'Captain', onLeave: off.has(d.id),
+      paused: !!d.data().pausedAt || d.data().workStatus === 'blocked', pendingSignIn: d.data().pendingSignIn === true,
+      hasArea: captainArea(d.data()).hasArea,
+      areaLabel: [...(d.data().societyIds ?? []).map(id => (cfg.societies ?? []).find(x => x.id === id)?.name).filter(Boolean), ...(d.data().adminArea?.places ?? []).map(p => p.label)].slice(0, 3).join(', ') || d.data().serviceArea?.label || ''})),
     jobs: [...jobs.docs, ...appJobs].map(d => {
       const o = d.data(), fromApp = o.operatingModel !== 'payroll';
       return {id: d.id, status: o.status, captainId: o.captainId ?? null, customerName: o.customerFirstName,
@@ -439,7 +469,9 @@ export async function getPayrollDay(s, auth, data) {
         societyName: o.societyName, tower: o.tower, parking: o.parking, washKind: o.washKind, startHour: o.startHour, endHour: o.endHour,
         plannedHour: o.plannedHour ?? null, arrivedAt: millis(o.arrivedAt) || null, finishedAt: millis(o.finishedAt) || null,
         carriedFrom: o.carriedFrom ?? null, lateAlerted: o.lateAlerted === true,
-        level: parkingLevel(o.parking), planSeq: o.planSeq ?? null, plannedMinute: o.plannedMinute ?? null};
+        level: parkingLevel(o.parking), planSeq: o.planSeq ?? null, plannedMinute: o.plannedMinute ?? null,
+        // Captains whose area covers this job (the planner warns before giving it to anyone else).
+        coveredBy: working.filter(c => coversJob(c.data(), o, cfg)).map(c => c.id)};
     }),
   };
 }
