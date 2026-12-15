@@ -256,12 +256,17 @@ onAuthStateChanged(auth,async user=>{
   $('identity-workspace').hidden=true;$('identity-checks').replaceChildren();$('deletion-workspace').hidden=true;$('deletion-requests').replaceChildren();deletionGeneration++;
   payrollPortal?.hide();
   if(user){
+    $('signin-note')?.remove();
     route();if($('model-switch'))$('model-switch').replaceChildren(spinner());
     // 14 Dec 2026 (Aman: login felt slow): start every section at once using the last known
     // business mode, then confirm the mode with the server and reload only if it changed.
     let cached=null;try{cached=localStorage.getItem('washkrew-admin-model');}catch{}
     const first=cached?(applyModel(cached),loadAll()):null;
-    let model;try{model=(await call('getPayrollOverview')).model;}catch(e){message(e.message||'The admin portal could not load.',true);return;}
+    let model;try{model=(await call('getPayrollOverview')).model;}catch(e){
+      // 15 Dec 2026: a Google account without admin access goes back to the sign-in card with a
+      // clear message (it used to show the whole portal full of red errors and endless loaders).
+      if(/review access|permission/i.test(e?.message??'')||e?.code==='functions/permission-denied'){const who=user.email;generation++;await signOut(auth);message('');$('signin-note')?.remove();const note=element('p',who+' is not an admin account. Sign in with your WashKrew admin Google account.','error');note.id='signin-note';$('google').before(note);return;}
+      message(e.message||'The admin portal could not load.',true);return;}
     try{localStorage.setItem('washkrew-admin-model',model==='payroll'?'payroll':'marketplace');}catch{}
     if(first&&model===operatingModel){await first;return;}
     applyModel(model);await loadAll();
