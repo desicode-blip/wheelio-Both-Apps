@@ -217,7 +217,7 @@ function accessSection(c){
 }
 // 10 Dec 2026 (Aman): one master switch on the home page. Marketplace and Payroll have
 // different customers, Captains and tools, so the menu and every list follow the mode.
-const MODEL_PAGES={marketplace:['home','customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['home','customers','captains','payroll','deletions','pricing']};
+const MODEL_PAGES={marketplace:['home','customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['home','customers','captains','payroll','reports','refunds','selfies','deletions','pricing']};
 function applyModel(m){
   operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;try{localStorage.setItem('washkrew-admin-model',operatingModel);}catch{}
   const allowed=MODEL_PAGES[operatingModel];
@@ -234,20 +234,22 @@ function renderModelSwitch(){
   for(const [m,label] of [['marketplace','Marketplace'],['payroll','Payroll']]){
     const b=element('button',label);b.setAttribute('aria-pressed',String(operatingModel===m));
     b.onclick=()=>{if(operatingModel===m)return;
-      const changes=m==='payroll'?['Customers: only the customers you add yourself (offline, monthly package).','Captains: only payroll Captains; they get planned jobs, no job offers.','Day planner, payments due and alerts appear in the menu.','Refunds, wash problems, selfie checks and pricing are hidden.']:['Customers: people who signed up in the app.','Captains: marketplace Captains; jobs are offered to nearby Captains.','Customers book and pay in the app.','The payroll planner is hidden. Planned payroll jobs stay as they are.'];
+      const changes=m==='payroll'?['Customers still book and pay in the app; their bookings go to your payroll Captains first.','Captains: only payroll Captains; they get planned jobs and app bookings, no job offers.','Day planner, payments due and alerts appear in the menu. You can also add customers yourself.','Refunds, wash problems and selfie checks stay available.']:['Customers: people who signed up in the app.','Captains: marketplace Captains; jobs are offered to nearby Captains.','Customers book and pay in the app.','The payroll planner is hidden. Planned payroll jobs stay as they are.'];
       const yes=element('button','Switch to '+label,'primary'),no=element('button','Cancel'),list=element('ul');for(const t of changes)list.append(element('li',t));
       confirmBox.replaceChildren(element('strong','Switch the whole business to '+label+'?'),list,yes,no);confirmBox.hidden=false;
       no.onclick=()=>{confirmBox.hidden=true;};
       yes.onclick=async()=>{yes.disabled=true;try{await call('setOperatingModel',{model:m});toast('Switched to '+label+'. Everything now shows '+label+' data.');payrollPortal?.hide();homePortal?.reset();applyModel(m);await loadAll();}catch(e){yes.disabled=false;message(e.message||'Not switched.',true);}};
     };seg.append(b);
   }
-  const text=element('div');text.append(element('small','Business mode'),element('strong',payroll?'Payroll: salaried Captains, planned jobs, monthly packages':'Marketplace: customers book in the app, nearby Captains take jobs'));
+  const text=element('div');text.append(element('small','Business mode'),element('strong',payroll?'Payroll: app bookings go to salaried Captains; you can also plan jobs':'Marketplace: customers book in the app, nearby Captains take jobs'));
   root.replaceChildren(text,seg,confirmBox);root.className='model-card'+(payroll?' payroll':'');
 }
 async function loadAll(){
   const jobs=[homePortal?.load(),loadList(),customersPortal?.show(),loadDeletionRequests(),loadPricingPage()];
+  // 15 Dec 2026 (Aman): customers book and pay in the app in both modes, so refunds, wash
+  // problems and selfie checks show in Payroll mode too.
   if(operatingModel==='payroll')jobs.push(payrollPortal?.show());
-  else jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests());
+  jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests());
   await Promise.allSettled(jobs);
 }
 onAuthStateChanged(auth,async user=>{

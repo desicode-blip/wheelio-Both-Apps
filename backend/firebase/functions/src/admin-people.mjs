@@ -69,11 +69,13 @@ export async function getAdminHome(s, auth) {
   const team = captains.docs.filter(d => !d.data().deactivated && !d.data().deletionStatus && (d.data().employment ?? 'marketplace') === model);
   const names = new Map(captains.docs.map(d => [d.id, d.data().name ?? '']));
   const jobs = orders.docs.map(d => ({id: d.id, o: d.data()}))
-    .filter(({o}) => !HIDDEN.includes(o.status) && (o.operatingModel === 'payroll') === payroll)
+    // 15 Dec 2026: Payroll mode shows planned jobs and paid app bookings; Marketplace shows app bookings.
+    .filter(({o}) => !HIDDEN.includes(o.status) && (payroll || o.operatingModel !== 'payroll'))
     .map(({id, o}) => ({
       id, ref: o.ref ?? id, state: jobState(o), status: o.status ?? '', startHour: o.plannedHour ?? o.startHour ?? null, endHour: o.endHour ?? null,
       customer: o.customerFirstName ?? '', plate: o.plate ?? '', vehicle: o.vehicleName ?? '', place: [o.societyName, o.area].filter(Boolean).join(', '),
       captainId: o.captainId ?? null, captain: o.captainId ? (names.get(o.captainId) || 'Captain') : null,
+      source: o.operatingModel === 'payroll' ? 'plan' : 'app', paid: o.operatingModel !== 'payroll' ? (o.pricePaise ?? null) : null,
     }))
     .sort((a, b) => (a.startHour ?? 99) - (b.startHour ?? 99) || a.ref.localeCompare(b.ref));
   const count = state => jobs.filter(j => j.state === state).length;

@@ -294,7 +294,10 @@ test('Home counts today’s jobs for the current business mode only', async () =
   await db.doc('payrollBills/p1_2026-12').set({month: '2026-12', amountPaise: 99900, paidPaise: 40000, status: 'partial'});
   await db.doc('payrollBills/p3_2026-12').set({month: '2026-12', amountPaise: 99900, paidPaise: 99900, status: 'paid'});
   const pay = await getAdminHome(s, admin(false));
-  assert.deepEqual(pay.jobs.map(j => j.id), ['o5']);
+  // 15 Dec 2026: Payroll mode shows planned jobs and app bookings together.
+  assert.deepEqual(pay.jobs.map(j => j.id), ['o3', 'o2', 'o5', 'o1', 'o6']);
+  assert.equal(pay.jobs.find(j => j.id === 'o5').source, 'plan');
+  assert.equal(pay.jobs.find(j => j.id === 'o1').source, 'app');
   assert.equal(pay.counts.customers, 1);
   assert.equal(pay.counts.captains, 1);
   assert.equal(pay.counts.payrollAlerts, 1);

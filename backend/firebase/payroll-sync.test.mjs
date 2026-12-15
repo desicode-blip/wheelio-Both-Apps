@@ -171,3 +171,26 @@ test('A16: payments cannot exceed what is due and a UPI reference is used once',
   await service.recordPayrollPayment(admin(), {billId: bills[0].id, amountPaise: 50000, paidOn: '2026-12-16', upiRef: 'UPI123'});
   await assert.rejects(service.recordPayrollPayment(admin(), {billId: bills[0].id, amountPaise: 100, paidOn: '2026-12-16', upiRef: 'UPI123'}), /already recorded/);
 });
+
+// 15 Dec 2026: a payroll customer who also uses the Customer app is linked by phone.
+const custAuth = (uid, phone = '+919876543210') => ({uid, token: {phone_number: phone, auth_time: Math.floor(clock / 1000)}});
+
+test('payroll customer and Customer app account with the same number are linked, both ways round', async () => {
+  await service.savePayrollCustomer(admin(), customer());
+  const day = await service.getPayrollDay(admin(), {day: '2026-12-16'});
+  const jobId = day.jobs[0].id;
+  await service.register(custAuth('cust1'), {role: 'customer', name: 'Ravi'});
+  const o = (await db.doc(`orders/${jobId}`).get()).data();
+  assert.equal(o.appCustomerId, 'cust1');
+  assert.match(o.customerId, /^payroll_/, 'customerId stays the payroll id, so app booking actions never apply');
+  await assert.rejects(service.approve(custAuth('cust1'), {orderId: jobId}));
+  const next = await service.getPayrollDay(admin(), {day: '2026-12-17'});
+  assert.equal((await db.doc(`orders/${next.jobs[0].id}`).get()).data().appCustomerId, 'cust1');
+  // Other way round: app account first, admin adds the payroll customer later.
+  await service.register(custAuth('cust2', '+919876500000'), {role: 'customer', name: 'Asha'});
+  const {id} = await service.savePayrollCustomer(admin(), customer({name: 'Asha K', phone: '98765 00000'}));
+  assert.equal((await db.doc(`payrollCustomers/${id}`).get()).data().appUid, 'cust2');
+  assert.equal((await db.doc('users/cust2').get()).data().payrollCustomerId, id);
+  const detail = await service.getAdminCustomer(admin(), {kind: 'offline', id});
+  assert.equal(detail.customer.appLinked, true);
+});

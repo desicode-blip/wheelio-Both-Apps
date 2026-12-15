@@ -119,7 +119,8 @@ export function initHome({call, message, root, switchRoot, getModel, getCounts =
       h('thead', {}, h('tr', {}, h('th', {}, 'Time'), h('th', {}, 'Customer & vehicle'), h('th', {class: 'hide-sm'}, 'Place'), h('th', {}, 'Captain'), h('th', {}, 'Status'))),
       h('tbody', {}, rows.map(j => { const [label, tone] = JOB_STATES[j.state] ?? [j.status, 'grey'];
         return h('tr', {}, h('td', {class: 'nowrap'}, hour(j.startHour), j.endHour != null ? h('small', {class: 'block muted'}, 'to ' + hour(j.endHour)) : null),
-          h('td', {}, h('strong', {}, j.customer || '—'), h('small', {class: 'block muted'}, [j.vehicle, j.plate].filter(Boolean).join(' · ') || j.ref)),
+          h('td', {}, h('strong', {}, j.customer || '—'), h('small', {class: 'block muted'}, [j.vehicle, j.plate].filter(Boolean).join(' · ') || j.ref),
+            j.source === 'app' ? h('small', {class: 'block muted'}, 'App booking' + (j.paid != null ? ' · ₹' + Math.round(j.paid / 100) + ' paid' : '')) : null),
           h('td', {class: 'hide-sm'}, j.place || h('span', {class: 'muted'}, '—')),
           h('td', {}, j.captain || h('span', {class: 'muted'}, 'Not yet')),
           h('td', {}, h('span', {class: 'pill ' + tone}, label))); })))));

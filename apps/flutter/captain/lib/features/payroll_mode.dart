@@ -141,7 +141,7 @@ class PayrollWorkTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.store;
     final today = DateTime.now().toIso8601String().substring(0, 10), month = today.substring(0, 7);
-    final mine = store.liveOrders.values.where((o) => o['operatingModel'] == 'payroll' && o['captainId'] == store.liveUid);
+    final mine = store.liveOrders.values.where((o) => (o['operatingModel'] == 'payroll' || o['captainEmployment'] == 'payroll') && o['captainId'] == store.liveUid);
     bool done(Map<String, dynamic> o) => ['photosReady', 'approved'].contains(o['status']);
     final doneToday = mine.where((o) => o['day'] == today && done(o)).length, plannedToday = mine.where((o) => o['day'] == today && o['status'] != 'missed').length;
     final doneMonth = mine.where((o) => (o['day'] as String? ?? '').startsWith(month) && done(o)).length;

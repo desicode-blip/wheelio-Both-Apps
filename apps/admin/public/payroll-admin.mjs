@@ -155,7 +155,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     const assign = async (job, captainId, minute) => {
       const before = {...job};
       const cap = day.captains.find(c => c.id === captainId);
-      Object.assign(job, {captainId, status: captainId ? 'onTheWay' : 'planned', plannedMinute: captainId ? minute : null, plannedHour: captainId && minute != null ? Math.floor(minute / 60) : null, planSeq: null});
+      Object.assign(job, {captainId, status: captainId ? 'onTheWay' : job.source === 'app' ? 'searching' : 'planned', plannedMinute: captainId ? minute : null, plannedHour: captainId && minute != null ? Math.floor(minute / 60) : null, planSeq: null});
       drawPlanner(body, day);
       try { await call('assignPayrollJob', {orderId: job.id, captainId: captainId || null, plannedMinute: captainId ? minute : null}); return true; }
       catch (e) { Object.assign(job, before); drawPlanner(body, day); message(e.message || 'Not saved.', true); return false; }
@@ -178,18 +178,20 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       };
     };
     const card = job => {
-      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay'].includes(job.status), at = plannedAt(job);
+      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay', 'searching'].includes(job.status), at = plannedAt(job);
       const c = h('div', {className: 'job ' + status.cls, draggable: String(movable), dataset: {id: job.id}},
         h('strong', {}, `${job.captainId && at != null ? minuteLabel(at) + ' · ' : ''}${job.customerName} · ${job.plate}`),
         h('small', {}, `${job.societyName}${job.tower ? ' · ' + job.tower : ''}${job.parking ? ' · ' + job.parking : ''}`),
         h('small', {}, `Customer window ${hourLabel(job.startHour)} to ${hourLabel(job.endHour)} · ${WASH_NAMES[job.washKind] ?? job.washKind}`),
-        h('span', {className: 'status'}, status.label), job.carriedFrom ? h('span', {className: 'status'}, 'Moved from yesterday') : null);
+        h('span', {className: 'status'}, status.label), job.carriedFrom ? h('span', {className: 'status'}, 'Moved from yesterday') : null,
+        // 15 Dec 2026: a booking the customer made and paid for in the app.
+        job.source === 'app' ? h('span', {className: 'status s-info', title: 'Booked and paid in the Customer app'}, `App booking${job.pricePaise != null ? ' · ₹' + Math.round(job.pricePaise / 100) + ' paid' : ''}${job.planVisit ? ' · monthly plan' : ''}`) : null);
       c.ondragstart = e => { e.stopPropagation(); c.classList.add('dragging'); e.dataTransfer.setData('text/plain', job.id); };
       c.ondragend = () => c.classList.remove('dragging');
       // Keyboard and phone fallback for drag and drop.
       if (movable) {
         const pick = h('select', {'aria-label': 'Assign to', onchange: () => assign(job, pick.value || null, pick.value ? nextMinute(pick.value, job.startHour) : null)},
-          h('option', {value: ''}, 'Unassigned'), day.captains.filter(x => canTake(x) || x.id === job.captainId).map(x => h('option', {value: x.id, selected: x.id === job.captainId}, capLabel(x))));
+          h('option', {value: ''}, job.source === 'app' ? 'Offer to marketplace Captains' : 'Unassigned'), day.captains.filter(x => canTake(x) || x.id === job.captainId).map(x => h('option', {value: x.id, selected: x.id === job.captainId}, capLabel(x))));
         c.append(pick);
       }
       return c;
@@ -252,10 +254,11 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
   function jobStatus(j) {
     if (j.finishedAt || ['photosReady', 'approved'].includes(j.status)) return {label: 'Done', cls: 'done'};
     if (j.status === 'missed') return {label: 'Missed, moved to next day', cls: 'missed'};
+    if (j.status === 'disputed') return {label: 'Customer reported a problem', cls: 'missed'};
     if (j.status === 'washing') return {label: 'Washing', cls: 'active'};
     if (j.arrivedAt) return {label: 'Arrived', cls: 'active'};
     if (j.lateAlerted) return {label: 'Late (still counts today)', cls: 'late'};
-    return j.captainId ? {label: 'Assigned', cls: 'assigned'} : {label: 'Not assigned', cls: ''};
+    return j.captainId ? {label: 'Assigned', cls: 'assigned'} : j.status === 'searching' ? {label: 'Offered to marketplace Captains', cls: ''} : {label: 'Not assigned', cls: ''};
   }
 
   // ----- customers -----

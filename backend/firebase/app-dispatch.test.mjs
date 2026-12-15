@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import {initializeTestEnvironment} from '@firebase/rules-unit-testing';
+import {collection,query,where,onSnapshot} from 'firebase/firestore';
+import {before,beforeEach,after,test} from 'node:test';
+import {initializeApp,deleteApp} from './functions/node_modules/firebase-admin/lib/esm/app/index.js';
+import {getFirestore,Timestamp} from './functions/node_modules/firebase-admin/lib/esm/firestore/index.js';
+import {WashKrewService} from './functions/src/service.mjs';
+import {signatureMatches,PaymentProviderError} from './functions/src/payments.mjs';
+import {createHmac} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+
+// 15 Dec 2026 (Aman): customers book and pay in the app as designed. A paid booking goes to a
+// WashKrew payroll Captain first (no marketplace ring), else to marketplace Captains. Payroll
+// Captains earn no per-wash amount. Admin sees app bookings on the planner and can move them.
+let app,db,service,clock,provider,counter;
+const auth=uid=>({uid,token:{phone_number:'+919876543210'}});
+const customer=auth('customer'), config=JSON.parse(await readFile(new URL('./operations.test.json',import.meta.url)));
+const aiChoice={aiPhotoConsent:true,aiPhotoConsentVersion:'vehicle-after-photos-toggle-v2',requiredConsentPolicyVersion:'vehicle-after-photos-toggle-v2'};
+const input=(requestId='request-1')=>({...aiChoice,requestId,plate:'TS09AB1234',societyId:'soc_avatar',vehicleKind:'hatchback',tower:'T3',floor:'B2',parking:'42',note:'Near ramp',washKind:'wetOutside',day:'2026-11-01',startHour:8,endHour:10,pricePaise:1,acceptedCancellationPolicy:{kind:'refundThenCredit',refundMinutes:5,lateCreditBps:5000}});
+const admin=()=>({uid:'reviewer',token:{email:'reviewer@example.test',email_verified:true,auth_time:Math.floor(clock/1000),firebase:{sign_in_provider:'google.com'}}});
+const center={latitude:17.4,longitude:78.4};
+before(()=>{
+  if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Run only through Firebase emulators:exec.');
+  app=initializeApp({projectId:'demo-wheelio'},'app-dispatch-tests');db=getFirestore(app);
+});
+after(async()=>{await deleteApp(app);});
+beforeEach(async()=>{
+  await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/demo-wheelio/databases/(default)/documents`,{method:'DELETE'});
+  clock=Date.parse('2026-11-01T07:00:00+05:30');counter=0;
+  provider={keyId:'rzp_test_fake',refundCalls:0,payments:new Map(),
+    async findRefund(){return null;},
+    async createOrder({amount}){return {id:`order_${++counter}`,amount,currency:'INR'};},
+    verify:({signature})=>signature==='valid',async payment(id){return this.payments.get(id);},async orderPayments(id){return {items:[...this.payments.values()].filter(p=>p.order_id===id)};},
+    async refund({paymentId,amount,refundId}){this.refundCalls++;return {id:`refund_${refundId}`,payment_id:paymentId,amount,status:'processed'};},
+  };
+  service=new WashKrewService({db,payments:provider,now:()=>clock,evidence:{exists:async()=>true,metadata:async()=>({contentType:'image/jpeg',size:100})}});
+  await db.doc('config/operations').set({...config,coveragePolicy:'captainAreaV1'});
+  await db.doc('privateConfig/captainReviewers').set({emails:['reviewer@example.test']});
+  await service.register(customer,{role:'customer',name:'Test Customer'});
+  for(const uid of ['market1','market2','team1']){
+    await service.register(auth(uid),{role:'captain',name:`Test ${uid}`});
+    await db.doc(`captains/${uid}`).update({approved:true,online:true,societyIds:[],lastSeenAt:Timestamp.fromMillis(clock)});
+    await service.saveCaptainArea(auth(uid),{center,radiusKm:3,label:'QA area',workingSlots:[{startMinute:4*60,endMinute:22*60}]});
+  }
+  // team1 is on WashKrew payroll, and does not need to be Online.
+  await db.doc('captains/team1').update({employment:'payroll',online:false});
+});
+async function book(requestId){
+  const r=await service.checkAddress(customer,{name:'QA home '+requestId,area:'QA area',city:'Hyderabad',pincode:'500001',location:center});
+  const b=await service.createBooking(customer,{...input(requestId),societyId:r.society.id,vehiclePosition:center}),c=await service.checkout(customer,b);
+  const payment={id:'pay_'+requestId,order_id:c.orderId,amount:c.amount,currency:'INR',status:'captured'};
+  provider.payments.set(payment.id,payment);await service.capturePayment(payment);
+  // The orders trigger runs dispatch when a booking becomes "searching".
+  await service.dispatch(b.bookingId);
+  return b.bookingId;
+}
+const order=async id=>(await db.doc('orders/'+id).get()).data();
+const offers=async id=>(await db.collection('jobOffers').where('orderId','==',id).get()).docs.map(d=>d.data());
+
+test('a paid app booking goes straight to the payroll Captain; no marketplace Captain is rung; no per-wash earning',async()=>{
+  const id=await book('team-first');
+  let o=await order(id);
+  assert.equal(o.status,'onTheWay');assert.equal(o.captainId,'team1');assert.equal(o.captainEmployment,'payroll');assert.equal(o.assignedBy,'auto');
+  assert.equal(o.customerId,'customer','still the customer\'s own booking');
+  assert.equal((await offers(id)).filter(f=>f.status==='pending').length,0);
+  assert.equal((await db.doc('captains/team1').get()).data().activeJobCount,1);
+  clock=Date.parse('2026-11-01T08:05:00+05:30');
+  const d={orderId:id},me=auth('team1');
+  await service.progress(me,{...d,action:'arrived'});
+  for(let side=0;side<4;side++)await service.evidenceUploaded(me,{...d,stage:'before',side});await service.progress(me,{...d,action:'start'});
+  for(let side=0;side<4;side++)await service.evidenceUploaded(me,{...d,stage:'after',side});await service.progress(me,{...d,action:'finish'});
+  assert.equal((await order(id)).status,'photosReady');
+  let e=(await db.doc('earnings/'+id).get()).data();assert.equal(e.amount,0);assert.equal(e.payroll,true);
+  await service.approve(customer,d);
+  e=(await db.doc('earnings/'+id).get()).data();assert.equal(e.amount,0);assert.equal(e.status,'approved');
+});
+
+test('a second car in the same window also goes to the payroll Captain; a paused one sends bookings to the marketplace',async()=>{
+  const a=await book('team-a'),b=await book('team-b');
+  assert.equal((await order(a)).captainId,'team1');assert.equal((await order(b)).captainId,'team1');
+  await service.setCaptainAccess(admin(),{captainId:'team1',action:'pause'});
+  const c=await book('market-c');
+  const o=await order(c);
+  assert.equal(o.status,'searching');assert.equal(o.captainId??null,null);
+  const rung=(await offers(c)).filter(f=>f.status==='pending').map(f=>f.captainId).sort();
+  assert.deepEqual(rung,['market1','market2']);
+  await service.claim(auth('market1'),{orderId:c});
+  assert.equal((await order(c)).captainEmployment,undefined,'a marketplace Captain earns as before');
+});
+
+test('admin sees app bookings on the planner, can send one to the marketplace and take it back',async()=>{
+  await service.setOperatingModel(admin(),{model:'payroll'});
+  const id=await book('planner');
+  let day=await service.getPayrollDay(admin(),{day:'2026-11-01'});
+  const job=day.jobs.find(j=>j.id===id);
+  assert.equal(job.source,'app');assert.equal(job.captainId,'team1');
+  // Send to marketplace Captains: it is offered to them and not grabbed back automatically.
+  await service.assignPayrollJob(admin(),{orderId:id,captainId:null});
+  let o=await order(id);assert.equal(o.status,'searching');assert.equal(o.autoAssign,false);
+  await service.dispatch(id);
+  assert.deepEqual((await offers(id)).filter(f=>f.status==='pending').map(f=>f.captainId).sort(),['market1','market2']);
+  assert.equal((await db.doc('captains/team1').get()).data().activeJobCount,0);
+  // Give it back to the payroll Captain at 8:20.
+  await service.assignPayrollJob(admin(),{orderId:id,captainId:'team1',plannedMinute:500});
+  o=await order(id);assert.equal(o.captainId,'team1');assert.equal(o.status,'onTheWay');assert.equal(o.plannedMinute,500);assert.equal(o.captainEmployment,'payroll');
+  assert.equal((await offers(id)).filter(f=>f.status==='pending').length,0);
+  await assert.rejects(service.claim(auth('market1'),{orderId:id}));
+  // Smart plan keeps it with team1.
+  await service.smartPlanPayrollDay(admin(),{day:'2026-11-01',replanAll:true});
+  assert.equal((await order(id)).captainId,'team1');
+  const home=await service.getAdminHome(admin(),{});
+  assert.ok(home.jobs.some(j=>j.id===id&&j.source==='app'));
+});

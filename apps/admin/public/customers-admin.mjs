@@ -46,8 +46,8 @@ export function initCustomers({call, message, root, getModel = () => null, onAdd
     // 15 Dec 2026 (Aman: "I am working in Customers and it is getting added in Captains"): this
     // page shows customers only. Captain numbers live on Home and Captains.
     if (getModel() === 'payroll') return h('div', {class: 'kpis'},
-      tile('Payroll customers', n(d?.total)), tile('Active', n(d?.statusCounts?.active ?? 0)),
-      tile('Paused or stopped', n((d?.statusCounts?.paused ?? 0) + (d?.statusCounts?.stopped ?? 0))), tile('Localities', n(d?.localities?.length)));
+      tile('All customers', n(d?.total)), tile('Joined in the app', n(d?.appCustomers ?? 0)),
+      tile('Added by us', n(d?.offlineCustomers ?? 0)), tile('Localities', n(d?.localities?.length)));
     return h('div', {class: 'kpis'},
       tile('App customers', n(d?.total)), tile('Localities', n(d?.localities?.length)));
   }
@@ -117,7 +117,7 @@ export function initCustomers({call, message, root, getModel = () => null, onAdd
       panel.lastChild.remove();
       const cu = d.customer, facts = h('div', {class: 'facts'});
       const fact = (label, value) => h('div', {class: 'fact'}, h('small', {}, label), h('span', {}, value || '—'));
-      facts.append(fact('Type', cu.kind === 'offline' ? 'Offline (payroll)' : 'App customer'), fact('Joined', when(cu.createdAt)));
+      facts.append(fact('Type', cu.kind === 'offline' ? (cu.appLinked ? 'Payroll · uses the Customer app' : 'Offline (payroll)') : 'App customer'), fact('Joined', when(cu.createdAt)));
       if (cu.kind === 'offline') facts.append(fact('Monthly package', rupees(cu.monthlyPricePaise)), fact('Started', cu.startDate), fact('Flat', [cu.tower, cu.flat].filter(Boolean).join(' ')), fact('Status', h('span', {class: 'status ' + (STATUS_TONE[cu.status] ?? 's-info')}, CUSTOMER_STATUS[cu.status] ?? cu.status)));
       else facts.append(fact('Email', cu.email), fact('Free washes left', String(cu.freeWashes ?? 0)));
       panel.append(facts);

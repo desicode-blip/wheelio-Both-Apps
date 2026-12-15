@@ -47,19 +47,20 @@ export async function listAdminCustomers(s, auth, data = {}) {
   if (data.phone && phone.length < 3) fail('invalid-argument', 'Type at least 3 digits of the phone number.');
   const payrollMode = data.model === 'payroll';
   const [users, offline, approved, waiting] = await Promise.all([
-    data.model === 'payroll' ? {docs: [], size: 0} : s.db.collection('users').where('roles', 'array-contains', 'customer').limit(MAX_SCAN).get(),
+    // 15 Dec 2026 (Aman): the Customer app is the main way customers join, in both modes.
+    s.db.collection('users').where('roles', 'array-contains', 'customer').limit(MAX_SCAN).get(),
     data.model === 'marketplace' ? {docs: [], size: 0} : s.db.collection('payrollCustomers').limit(MAX_SCAN).get(),
     payrollMode ? s.db.collection('captains').where('employment', '==', 'payroll').count().get() : s.db.collection('captains').where('approved', '==', true).count().get(),
     s.db.collection('captains').where('kycStatus', '==', 'underReview').count().get(),
   ]);
   const all = [...users.docs.map(appCustomer), ...offline.docs.map(offlineCustomer)].filter(Boolean);
   const counts = new Map();
-  for (const c of all) if (!data.model || c.kind === (data.model === 'payroll' ? 'offline' : 'app')) for (const l of c.localities) {
+  for (const c of all) if (data.model !== 'marketplace' || c.kind === 'app') for (const l of c.localities) {
     const k = key(l), e = counts.get(k) ?? {name: l, count: 0};
     e.count++; counts.set(k, e);
   }
-  // 10 Dec 2026 (Aman): master switch. Payroll mode lists offline (payroll) customers, Marketplace lists app customers.
-  const model = data.model === 'payroll' ? 'offline' : data.model === 'marketplace' ? 'app' : null;
+  // Marketplace lists app customers; Payroll lists app customers and the ones added in admin.
+  const model = data.model === 'marketplace' ? 'app' : null;
   let rows = model ? all.filter(c => c.kind === model) : all;
   if (phone) rows = rows.filter(c => digits(c.phone).includes(phone));
   if (locality) rows = rows.filter(c => c.localities.some(l => key(l) === locality));
@@ -91,7 +92,7 @@ export async function getAdminCustomer(s, auth, data = {}) {
     const orders = await s.db.collection('orders').where('customerId', '==', 'payroll_' + id).limit(60).get();
     return {customer: {...offlineCustomer(doc), tower: c.tower ?? '', flat: c.flat ?? '', notes: c.notes ?? '',
       vehicles: (c.vehicles ?? []).map(v => ({name: v.name ?? v.kind ?? '', plate: v.plate ?? ''})),
-      monthlyPricePaise: c.monthlyPricePaise ?? null, startDate: c.startDate ?? ''}, orders: orderRows(orders)};
+      monthlyPricePaise: c.monthlyPricePaise ?? null, startDate: c.startDate ?? '', appLinked: !!c.appUid}, orders: orderRows(orders)};
   }
   const doc = await s.db.doc(`users/${id}`).get(), customer = doc.exists ? appCustomer(doc) : null;
   if (!customer) fail('not-found', 'This customer was not found.');

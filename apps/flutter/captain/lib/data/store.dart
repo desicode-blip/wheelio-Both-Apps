@@ -1564,6 +1564,9 @@ class CaptainStore extends ChangeNotifier {
     }
   }
 
+  /// A job the team planned: a payroll job, or an app booking assigned to a payroll Captain.
+  static bool isTeamJob(Map o) => o['operatingModel'] == 'payroll' || o['captainEmployment'] == 'payroll';
+
   WashType _wash(dynamic w) => switch (w) { 'dryDusting' => WashType.dryDusting, 'wetOutsideDryInside' => WashType.wetOutsideDryInside, _ => WashType.wetOutside };
 
   /// 6 Dec (Aman): earliest first; among bookings whose windows overlap, the one nearest
@@ -1572,7 +1575,8 @@ class CaptainStore extends ChangeNotifier {
     DateTime t(Map o, String k) => _date(o[k]) ?? DateTime.now();
     // 15 Dec 2026 (Aman, audit A09): payroll jobs follow the admin's day plan exactly
     // (planned time, then plan order), not the customer's window or distance.
-    if (orders.isNotEmpty && orders.every((o) => o['operatingModel'] == 'payroll')) {
+    // 15 Dec 2026: a paid app booking given to a payroll Captain joins the same planned day.
+    if (orders.isNotEmpty && orders.every(isTeamJob)) {
       int planned(Map o) => (o['plannedMinute'] as num?)?.toInt() ?? ((o['plannedHour'] as num?)?.toInt() ?? (o['startHour'] as num? ?? 0).toInt()) * 60;
       return [...orders]..sort((a, b) {
         final day = (a['day'] as String? ?? '').compareTo(b['day'] as String? ?? '');
@@ -1607,7 +1611,7 @@ class CaptainStore extends ChangeNotifier {
     final extras = JobExtras.fromOrder(o), slot = _date(o['slotStart']) ?? DateTime.now(), end = _date(o['slotEnd']) ?? slot;
     // 6 Dec (Aman): the customer's exact booked start, when given, not the rounded hour.
     // 15 Dec 2026: a payroll job shows the time the admin planned it for.
-    final plannedAt = o['operatingModel'] == 'payroll' ? (o['plannedMinute'] as num?)?.toInt() ?? ((o['plannedHour'] as num?)?.toInt() == null ? null : (o['plannedHour'] as num).toInt() * 60) : null;
+    final plannedAt = isTeamJob(o) ? (o['plannedMinute'] as num?)?.toInt() ?? ((o['plannedHour'] as num?)?.toInt() == null ? null : (o['plannedHour'] as num).toInt() * 60) : null;
     final startMinute = plannedAt ?? extras.startMinute;
     final start = startMinute == null ? slot : DateTime(slot.year, slot.month, slot.day).add(Duration(minutes: startMinute));
     final day = startOfDay(start).difference(startOfDay(DateTime.now())).inDays;

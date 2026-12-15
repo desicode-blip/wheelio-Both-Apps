@@ -5,6 +5,8 @@ import {getAreaPricing,saveAreaPricing,areaPrice} from './area-pricing.mjs';
 import {listCaptainDirectory} from './captain-directory.mjs';
 import * as payroll from './payroll.mjs';
 import {listAdminCustomers,getAdminCustomer} from './admin-customers.mjs';
+import {linkPayrollCustomer} from './payroll-app.mjs';
+import {preparePayrollAssignment,findPayrollCaptain} from './app-dispatch.mjs';
 import {setCaptainAccess} from './captain-access.mjs';
 import {getAdminHome,createAdminCustomer,createAdminCaptain,applyInvite,inviteFor,readInviteLink} from './admin-people.mjs';
 import {prepareRefundRequest,listRefundRequests,reviewRefundRequest} from './refund-requests.mjs';
@@ -228,7 +230,7 @@ export class WashKrewService {
       if(!this.recentLoginAfter(auth,previous.deletionStartedAt??previous.updatedAt))fail('failed-precondition','Log in with a fresh SMS code to create this app account again.');
       await this.deleteAccount(auth,{confirm:true,role:previous.deletingRole},{preserveIdentity:true});resumed=true;
     }
-    return this.db.runTransaction(async tx=>{
+    const result=await this.db.runTransaction(async tx=>{
       // 14 Dec 2026: a number added from the admin portal before its first sign-in has an invite.
       const [profile,captain,config,invite]=await Promise.all([tx.get(ref),tx.get(captainRef),tx.get(this.db.doc('config/operations')),tx.get(inviteFor(this,role,auth.token.phone_number))]);
       // 15 Dec 2026: an admin-added Captain's temporary record and jobs move to this account.
@@ -260,6 +262,9 @@ export class WashKrewService {
       else if(role==='captain'&&(name||(roleName.trim().length>=2&&(captain.data()?.name??'').trim().length<2)))tx.update(captainRef,{name:name||roleName,updatedAt:stamp()});
       return {uid,name:roleName,accountCreated:newRole,needsName:roleName.trim().length<2};
     });
+    // 15 Dec 2026: a payroll customer the admin added with this number sees their plan in the app.
+    if(role==='customer'){try{await linkPayrollCustomer(this,uid,auth.token.phone_number);}catch(e){console.error('Payroll customer link failed',e?.message);}}
+    return result;
   }
   /** v2 (13 Nov): "Is this your vehicle?" from the customer's photos (config.vehicleAi). */
   identifyVehicle(auth, data) { return identifyVehicle(this, auth, data); }
@@ -630,6 +635,9 @@ export class WashKrewService {
     tx.create(ref.collection('events').doc(), { type, ...details, createdAt: stamp() });
   }
   async prepareOffers(tx,bookingId,o,cfg){
+    // 15 Dec 2026 (Aman): when a payroll Captain can take this booking, no marketplace Captain is
+    // rung; dispatch assigns it to the payroll Captain as soon as the booking is searching.
+    if(o.operatingModel!=='payroll'&&o.autoAssign!==false&&await findPayrollCaptain(this,tx,bookingId,o))return ()=>{};
     const [captains,prior,bookings]=await Promise.all([
       o.coveragePolicy==='captainAreaV1'?nearbyCaptains(this,o.coverageLocation,tx):tx.get(this.db.collection('captains').where('approved','==',true).where('online','==',true).where('societyIds','array-contains',o.societyId)),
       tx.get(this.db.collection('jobOffers').where('orderId','==',bookingId)),
@@ -693,6 +701,9 @@ export class WashKrewService {
     await this.db.runTransaction(async tx=>{
       const [snapshot,config]=await Promise.all([tx.get(ref),tx.get(this.db.doc('config/operations'))]);
       const o=snapshot.data();if(!o||o.status!=='searching'||o.paymentStatus!=='captured'||dateMillis(o.slotEnd)<=this.now())return;
+      // 15 Dec 2026 (Aman): a paid booking goes to WashKrew's own payroll Captain first.
+      const assign=await preparePayrollAssignment(this,tx,ref,o);
+      if(assign){assign();return;}
       const writeOffers=await this.prepareOffers(tx,bookingId,o,config.data());
       writeOffers();
     });
@@ -973,7 +984,8 @@ export class WashKrewService {
       else if(action==='noteHeard'&&active.includes(o.status))update.noteHeard=true;
       else fail('failed-precondition','This action is not available at the current wash stage.');
       tx.update(ref,update); this.event(tx,ref,action,{status:update.status??o.status,captainId:uid});
-      if(action==='finish')tx.set(this.db.doc(`earnings/${orderId}`),{captainId:uid,orderId,paymentMode:o.paymentMode,amount:o.captainPayPaise,status:'awaitingApproval',createdAt:stamp(),updatedAt:stamp()});
+      // 15 Dec 2026: a payroll Captain earns no per-wash amount; the payment stays with WashKrew.
+      if(action==='finish')tx.set(this.db.doc(`earnings/${orderId}`),{captainId:uid,orderId,paymentMode:o.paymentMode,amount:o.captainEmployment==='payroll'?0:o.captainPayPaise,...(o.captainEmployment==='payroll'?{payroll:true}:{}),status:'awaitingApproval',createdAt:stamp(),updatedAt:stamp()});
     });
     return {ok:true};
   }
@@ -1073,7 +1085,7 @@ export class WashKrewService {
       const c=await tx.get(this.db.doc(`captains/${o.captainId}`));
       tx.update(ref,{status:'approved',approvalSource:automatic?'automatic':'customer',approvedAt:stamp(),updatedAt:stamp()});
       tx.update(c.ref,{completedWashes:(c.data()?.completedWashes??0)+1,activeJobCount:Math.max(0,(c.data()?.activeJobCount??1)-1),updatedAt:stamp()});
-      tx.set(this.db.doc(`earnings/${orderId}`),{captainId:o.captainId,orderId,paymentMode:o.paymentMode,amount:o.captainPayPaise,status:'approved',updatedAt:stamp()},{merge:true});
+      tx.set(this.db.doc(`earnings/${orderId}`),{captainId:o.captainId,orderId,paymentMode:o.paymentMode,amount:o.captainEmployment==='payroll'?0:o.captainPayPaise,status:'approved',updatedAt:stamp()},{merge:true});
       this.event(tx,ref,automatic?'autoApproved':'customerApproved',{status:'approved'});
     });
     return {ok:true};
