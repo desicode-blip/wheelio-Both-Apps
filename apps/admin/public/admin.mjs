@@ -435,3 +435,16 @@ async function loadVehiclePricing(){
   };box.append(save,status);
  }catch(e){if(auth.currentUser?.uid===account)message(e.message,true);}
 }
+
+// 15 Dec 2026 (Aman): an admin tab left open keeps running old code after an update, which looks
+// like "the portal does not sync". Every 2 minutes, check whether a new version was published and
+// offer a one-click reload.
+if(!config.emulator){
+  const versionOf=async()=>{const r=await fetch(new URL('admin.mjs',location.href.split('#')[0]),{method:'HEAD',cache:'no-store'});return r.headers.get('etag')||r.headers.get('last-modified')||'';};
+  let first=null;versionOf().then(v=>{first=v;}).catch(()=>{});
+  setInterval(async()=>{
+    if(!first||document.getElementById('new-version'))return;
+    try{const now=await versionOf();if(now&&now!==first){const bar=element('div',undefined,'update-bar');bar.id='new-version';bar.setAttribute('role','status');
+      const b=element('button','Reload now','primary');b.onclick=()=>location.reload();bar.append(element('span','A new version of the admin portal is ready.'),b);document.body.append(bar);}}catch{}
+  },120000);
+}
