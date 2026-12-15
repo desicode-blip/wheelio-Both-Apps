@@ -137,6 +137,11 @@ export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderC
     if (wanted) { band.style.top = px(y(wanted.start)); band.style.height = px(Math.max(8, y(wanted.end) - y(wanted.start))); }
   }
   const topOf = () => timeline.getBoundingClientRect().top;
+  // The part of the calendar inside the window.
+  const onScreen = () => {
+    const b = scroller.getBoundingClientRect(), top = Math.max(b.top, 0), bottom = Math.min(b.bottom, globalThis.innerHeight || b.bottom);
+    return {top, bottom, height: bottom - top, clipped: top > b.top || bottom < b.bottom, below: Math.max(0, b.bottom - bottom), above: top - b.top};
+  };
   // Change the zoom while keeping the minute at screen height pointerY where it is, animated.
   function setZoom(next, pointerY) {
     if (fixedZoom) return;
@@ -176,6 +181,7 @@ export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderC
     band.hidden = false; band.firstChild.textContent = text;
     chipUp.hidden = !(scroller.clientHeight && y1 <= top);
     chipDown.hidden = !(scroller.clientHeight && y0 >= bottom);
+    const seen = onScreen(); chipUp.style.marginTop = px(seen.above); chipDown.style.marginBottom = px(seen.below);
     chipUp.firstChild.textContent = '▲ ' + text; chipDown.firstChild.textContent = '▼ ' + text;
   }
   const show = (e, at) => {
@@ -196,9 +202,12 @@ export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderC
     startWant();
     // Near the top or bottom edge the calendar scrolls by itself, faster closer to the edge.
     // The split hour closes so the hours fly past at the normal scale.
-    const box = scroller.getBoundingClientRect(), EDGE = 48;
+    // On a laptop the calendar can run past the window, so the edge is the part that is on screen,
+    // and reaching it slides the whole calendar into view.
+    const box = onScreen(), EDGE = 48;
     const into = box.height > 2 * EDGE ? (e.clientY < box.top + EDGE ? -(box.top + EDGE - e.clientY) : e.clientY > box.bottom - EDGE ? e.clientY - (box.bottom - EDGE) : 0) : 0;
     if (into) {
+      if (box.clipped) wrap.scrollIntoView?.({block: 'nearest'});
       clearTimeout(dwell); dwell = null; anchor = null;
       if (Array.isArray(zoom)) setZoom(null, e.clientY);
       startScroll(Math.sign(into) * Math.round(4 + 26 * Math.min(1, Math.abs(into) / EDGE)));
