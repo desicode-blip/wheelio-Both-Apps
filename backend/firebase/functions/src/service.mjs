@@ -652,7 +652,7 @@ export class WashKrewService {
       // Online is the Captain's availability choice. A paused mobile app cannot
       // maintain a 60-second Dart timer; it must still receive a coarse push.
       // Claim independently rechecks authenticated eligibility and capacity.
-      return canTakeMarketJobs(c)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&c.online&&d.id!==o.customerId&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
+      return canTakeMarketJobs(c)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&c.online&&d.id!==o.customerId&&!(o.payrollExcluded??[]).includes(d.id)&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
         !bookings.docs.some(b=>b.id!==bookingId&&b.data().capacityReserved&&!['cancelled','approved'].includes(b.data().status)&&(b.data().captainId??b.data().capacityCaptainId)===d.id&&b.data().paymentMode===o.paymentMode&&dateMillis(b.data().slotStart)<dateMillis(o.slotEnd)&&dateMillis(b.data().slotEnd)>dateMillis(o.slotStart));
     });
     const eligibleIds=new Set(eligible.map(d=>d.id));

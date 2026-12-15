@@ -48,6 +48,27 @@ export async function preparePayrollAssignment(service, tx, ref, o) {
   };
 }
 
+// 15 Dec 2026: a paid app booking held by a payroll Captain who goes on leave, is paused or
+// taps "Can't do this job" is taken off them and dispatched again: another payroll Captain if
+// one fits, else marketplace Captains are offered it. That Captain is never picked for it again.
+// Returns true when the booking was released.
+export async function releaseAppBooking(service, orderId, {captainId, reason}) {
+  const ref = service.db.doc(`orders/${orderId}`);
+  const released = await service.db.runTransaction(async tx => {
+    const o = (await tx.get(ref)).data();
+    if (!o || !isAppBooking(o) || o.captainId !== captainId || o.status !== 'onTheWay' || o.arrivedAt) return false;
+    const cap = await tx.get(service.db.doc(`captains/${captainId}`));
+    if (cap.exists) tx.update(cap.ref, {activeJobCount: Math.max(0, (cap.data().activeJobCount ?? 1) - 1), updatedAt: stamp()});
+    tx.update(ref, {captainId: null, captain: null, capacityCaptainId: null, captainEmployment: FieldValue.delete(), status: 'searching',
+      payrollExcluded: FieldValue.arrayUnion(captainId), releasedFrom: captainId, releaseReason: reason,
+      plannedHour: null, plannedMinute: null, planSeq: null, updatedAt: stamp()});
+    tx.create(ref.collection('events').doc(), {type: 'captainUnassigned', captainId, reason, by: 'payrollRelease', createdAt: stamp()});
+    return true;
+  });
+  if (released) { try { await service.dispatch(orderId); } catch (e) { console.error('dispatch after release failed', orderId, e?.message); } }
+  return released;
+}
+
 // Reads only: the payroll Captain who should take this booking (slot times on `o`), or null.
 export async function findPayrollCaptain(service, tx, orderId, o) {
   if (o.operatingModel === 'payroll' || o.autoAssign === false) return null;
@@ -61,7 +82,7 @@ export async function findPayrollCaptain(service, tx, orderId, o) {
   const jobs = sameDay.docs.filter(d => d.id !== ref.id).map(d => d.data()).filter(j => j.status !== 'cancelled');
   const fits = captains.docs.filter(d => {
     const c = d.data();
-    if (!payrollReady(c) || off.has(d.id) || d.id === o.customerId || !payrollCovers(c, o)) return false;
+    if (!payrollReady(c) || off.has(d.id) || d.id === o.customerId || !payrollCovers(c, o) || (o.payrollExcluded ?? []).includes(d.id)) return false;
     if (c.paymentMode && o.paymentMode && c.paymentMode !== o.paymentMode) return false;
     if (Number.isInteger(c.jobLimit) && c.jobLimit > 0 && jobs.filter(j => j.captainId === d.id).length >= c.jobLimit) return false;
     if (!service.worksWindow(c, o, o.day, false)) return false;

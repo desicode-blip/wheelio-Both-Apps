@@ -7,6 +7,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {FieldValue, Timestamp} from 'firebase-admin/firestore';
 import {requireCaptainReviewer, CaptainReviewError} from './captain-review.mjs';
+import {releaseAppBooking} from './app-dispatch.mjs';
 
 const fail = (code, message) => { throw new CaptainReviewError(code, message); };
 const stamp = () => FieldValue.serverTimestamp();
@@ -24,6 +25,8 @@ async function releasePayrollJobs(s, id) {
     });
   }
   if (n) await s.db.doc(`captains/${id}`).update({activeJobCount: FieldValue.increment(-n), updatedAt: stamp()}).catch(() => {});
+  // 15 Dec 2026: paid app bookings they held go to another Captain (releaseAppBooking).
+  for (const j of jobs.docs) if (await releaseAppBooking(s, j.id, {captainId: id, reason: 'Captain paused'})) n++;
   return n;
 }
 

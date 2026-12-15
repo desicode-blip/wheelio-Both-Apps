@@ -48,7 +48,7 @@ beforeEach(async()=>{
 async function book(requestId,extra={}){
   const r=await service.checkAddress(customer,{name:'QA home '+requestId,area:'QA area',city:'Hyderabad',pincode:'500001',location:center});
   const b=await service.createBooking(customer,{...input(requestId),societyId:r.society.id,vehiclePosition:center,...extra}),c=await service.checkout(customer,b);
-  const payment={id:'pay_'+requestId,order_id:c.orderId,amount:c.amount,currency:'INR',status:'captured'};
+  const payment={id:'pay_'+requestId,order_id:c.orderId,amount:c.amount,currency:'INR',status:'captured',...(extra.plan?{fee:600}:{})};
   provider.payments.set(payment.id,payment);await service.capturePayment(payment);
   // The orders trigger runs dispatch when a booking becomes "searching".
   await service.dispatch(b.bookingId);
@@ -134,4 +134,48 @@ test('price grid: the app prices per vehicle, monthly and Premium switches, and 
   // Removing a category is refused; switching it off is how to hide it.
   const g2=await service.getVehiclePricing(admin(),{});
   await assert.rejects(service.updateVehiclePricing(admin(),{expectedVersion:g2.version,vehicles:g2.grid.filter(v=>v.kind!=='luxury_car')}),{code:'invalid-argument'});
+});
+
+test('Can\'t do and leave move a paid app booking to another payroll Captain, then to the marketplace',async()=>{
+  await db.doc('captains/market2').update({employment:'payroll',online:false});
+  const id=await book('cant-do');
+  const first=(await order(id)).captainId,second=first==='team1'?'market2':'team1';
+  assert.ok(['team1','market2'].includes(first));
+  const r=await service.payrollCantDo(auth(first),{orderId:id,reason:'Tyre puncture'});
+  let o=await order(id);
+  assert.equal(r.outcome,'reassigned');assert.equal(o.captainId,second);assert.equal(o.status,'onTheWay');assert.equal(o.captainEmployment,'payroll');
+  assert.deepEqual(o.payrollExcluded,[first]);
+  assert.equal((await db.doc('captains/'+first).get()).data().activeJobCount,0);
+  assert.ok((await db.collection('payrollAlerts').where('kind','==','cantDo').get()).size===1,'admin is alerted');
+  // The second payroll Captain goes on leave: nobody on payroll is left, so marketplace Captains are offered it.
+  const leave=await service.setPayrollLeave(admin(),{captainId:second,day:'2026-11-01',onLeave:true});
+  o=await order(id);
+  assert.equal(leave.reassigned,1);assert.equal(o.status,'searching');assert.equal(o.captainId,null);
+  assert.deepEqual((await offers(id)).filter(f=>f.status==='pending').map(f=>f.captainId),['market1']);
+  await assert.rejects(service.payrollCantDo(auth(second),{orderId:id,reason:'x again'}),{code:'permission-denied'});
+});
+
+test('pausing the payroll Captain sends their paid app bookings to marketplace Captains',async()=>{
+  const id=await book('pause');
+  assert.equal((await order(id)).captainId,'team1');
+  await service.setCaptainAccess(admin(),{captainId:'team1',action:'pause'});
+  const o=await order(id);
+  assert.equal(o.status,'searching');assert.equal(o.captainId,null);assert.equal(o.releaseReason,'Captain paused');
+  assert.deepEqual((await offers(id)).filter(f=>f.status==='pending').map(f=>f.captainId).sort(),['market1','market2']);
+  assert.equal((await db.doc('captains/team1').get()).data().activeJobCount,0);
+});
+
+test('every visit of a paid monthly plan goes to the payroll Captain',async()=>{
+  await db.doc('config/operations').update({monthlyPlans:true,captainEarningsPolicy:'netGatewayV1'});
+  const id=await book('plan',{plan:{frequency:1,weekdays:[7],start:'2026-11-01'},windows:[{startHour:8,endHour:10}]});
+  const first=await order(id);
+  assert.equal(first.planVisit,1);assert.equal(first.captainId,'team1');assert.equal(first.captainEmployment,'payroll');
+  const visits=(await db.collection('orders').where('planId','==',id).get()).docs.filter(d=>d.id!==id).sort((a,b)=>a.data().planVisit-b.data().planVisit);
+  assert.equal(visits[0].data().status,'scheduled');
+  clock=Date.parse('2026-11-07T21:00:00+05:30');
+  assert.equal(await service.activatePlanVisit(visits[0].id),'searching');
+  await service.dispatch(visits[0].id);
+  const o=await order(visits[0].id);
+  assert.equal(o.captainId,'team1');assert.equal(o.status,'onTheWay');assert.equal(o.captainEmployment,'payroll');
+  assert.equal((await offers(visits[0].id)).filter(f=>f.status==='pending').length,0,'no marketplace Captain is rung');
 });

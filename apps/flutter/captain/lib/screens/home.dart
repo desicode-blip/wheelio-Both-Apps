@@ -2093,7 +2093,7 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
             ),
           ),
           // OP-PAYROLL: a payroll Captain can hand back a job before arriving.
-          if (store.payrollCaptain && store.feature('cantDoButton', marketplace: false) && store.liveOrders[store.current.id]?['arrivedAt'] == null && store.liveOrders[store.current.id]?['operatingModel'] == 'payroll')
+          if (store.payrollCaptain && store.feature('cantDoButton', marketplace: false) && store.liveOrders[store.current.id]?['arrivedAt'] == null && CaptainStore.isTeamJob(store.liveOrders[store.current.id] ?? const {}))
             Container(
               color: WColor.white,
               padding: const EdgeInsets.fromLTRB(WSpace.gutterCaptain, 0, WSpace.gutterCaptain, 8),

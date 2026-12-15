@@ -26,7 +26,7 @@ import {FieldValue, Timestamp} from 'firebase-admin/firestore';
 import {randomUUID} from 'node:crypto';
 import {requireCaptainReviewer} from './captain-review.mjs';
 import {relinkAfterSave} from './payroll-app.mjs';
-import {isAppBooking, assignmentFields} from './app-dispatch.mjs';
+import {isAppBooking, assignmentFields, releaseAppBooking} from './app-dispatch.mjs';
 
 export class PayrollError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -730,8 +730,15 @@ export async function payrollCantDo(s, auth, data) {
   if (!auth?.uid) fail('unauthenticated', 'Sign in again.');
   const orderId = docId(data.orderId, 'job'), reason = text(data.reason ?? 'Captain could not do it', 2, 200, 'the reason');
   const o = (await s.db.doc(`orders/${orderId}`).get()).data();
-  if (o?.operatingModel !== 'payroll' || o.captainId !== auth.uid) fail('permission-denied', 'This job is not yours.');
-  if (!unstarted(o)) fail('failed-precondition', 'You have already started this job.');
+  const app = o && isAppBooking(o) && o.captainEmployment === 'payroll';
+  if ((o?.operatingModel !== 'payroll' && !app) || o.captainId !== auth.uid) fail('permission-denied', 'This job is not yours.');
+  if (app ? (o.status !== 'onTheWay' || o.arrivedAt) : !unstarted(o)) fail('failed-precondition', 'You have already started this job.');
+  if (app) {
+    await alert(s, {kind: 'cantDo', orderId, key: `${orderId}_${auth.uid}`, day: o.day, message: `${o.captain?.name ?? 'Captain'} can't do app booking ${o.ref ?? ''} (${o.plate}): ${reason}. It was sent to another Captain.`});
+    await releaseAppBooking(s, orderId, {captainId: auth.uid, reason: `Captain said: ${reason}`});
+    const now = (await s.db.doc(`orders/${orderId}`).get()).data();
+    return now?.captainId ? {outcome: 'reassigned', captainId: now.captainId} : {outcome: 'offered'};
+  }
   await alert(s, {kind: 'cantDo', orderId, key: `${orderId}_${auth.uid}`, day: o.day, message: `${o.captain?.name ?? 'Captain'} can't do ${o.customerFirstName} (${o.plate}): ${reason}.`});
   return reassignPayrollJob(s, orderId, {reason: `Captain said: ${reason}`, excludeCaptainId: auth.uid});
 }
@@ -746,9 +753,11 @@ export async function setPayrollLeave(s, auth, data) {
   await ref.set({captainId, day: data.day, createdAt: stamp()});
   const jobs = await s.db.collection('orders').where('captainId', '==', captainId).where('day', '==', data.day).limit(100).get();
   let reassigned = 0;
-  for (const j of jobs.docs) if (j.data().operatingModel === 'payroll' && unstarted(j.data())) {
-    await reassignPayrollJob(s, j.id, {reason: 'Captain on leave', excludeCaptainId: captainId});
-    reassigned++;
+  for (const j of jobs.docs) {
+    if (j.data().operatingModel === 'payroll' && unstarted(j.data())) {
+      await reassignPayrollJob(s, j.id, {reason: 'Captain on leave', excludeCaptainId: captainId});
+      reassigned++;
+    } else if (await releaseAppBooking(s, j.id, {captainId, reason: 'Captain on leave'})) reassigned++;
   }
   return {reassigned};
 }

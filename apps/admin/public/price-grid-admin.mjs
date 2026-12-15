@@ -83,7 +83,7 @@ export function renderPriceGrid({root, data, call, message, onSaved}) {
     h('div', {class: 'switch-row'},
       h('label', {class: 'check'}, monthly, h('span', {}, 'Monthly packages in the app')),
       h('label', {class: 'check'}, tiers, h('span', {}, 'Premium and Extra Premium in the app'))),
-    h('div', {class: 'grid-scroll'}, h('table', {class: 'grid price-grid'},
+    h('div', {class: 'grid-scroll'}, h('table', {class: 'grid price-table'},
       h('thead', {},
         h('tr', {}, h('th', {}, ''), h('th', {colspan: '3'}, 'One-time wash (₹)'), h('th', {colspan: '4', class: 'col-split'}, 'Monthly package (₹)'), h('th', {}, '')),
         h('tr', {}, h('th', {}, 'Vehicle'), h('th', {}, 'Basic'), h('th', {}, 'Premium'), h('th', {}, 'Extra Premium'),
