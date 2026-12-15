@@ -50,15 +50,20 @@ test('the planner assigns a job by drop and by the fallback picker', async () =>
   portal = initPayroll({call, message: () => {}, root: document.getElementById('payroll-workspace')});
   await portal.show(); await settle();
   assert.ok(document.querySelector('.unassigned .job'));
-  const slot = [...document.querySelectorAll('.captain-col .slot')].find(s => s.querySelector('.hour').textContent === '8 AM');
+  // 15 Dec 2026 (second pass): a real timeline. 80 px per hour from 5 AM, so 8 AM is 240 px down.
+  const timeline = document.querySelector('.captain-col .timeline');
   const drop = new dom.window.Event('drop', {bubbles: true});
-  drop.dataTransfer = {getData: () => 'job1'}; drop.preventDefault = () => {};
-  slot.dispatchEvent(drop); await settle();
-  // 15 Dec 2026: minute-level time, and the job moves on screen at once (no reload).
+  Object.assign(drop, {dataTransfer: {getData: () => 'job1'}, clientX: 100, clientY: 240});
+  timeline.dispatchEvent(drop); await settle();
   assert.deepEqual(calls.find(c => c.name === 'assignPayrollJob').data, {orderId: 'job1', captainId: 'capA', plannedMinute: 480});
-  assert.match(document.querySelector('.captain-col .job strong').textContent, /^8:00 AM · /);
-  const pick = document.querySelector('.captain-col .job select');
-  pick.value = ''; pick.dispatchEvent(new dom.window.Event('change')); await settle();
+  const placed = document.querySelector('.captain-col .cal-job');
+  assert.match(placed.textContent, /8:00 AM/);
+  assert.equal(placed.getAttribute('draggable'), 'true', 'a planned job can be dragged again');
+  // Click opens its details, where it can be moved without dragging.
+  placed.click(); await settle();
+  const sheet = document.querySelector('.modal');
+  sheet.querySelector('select').value = '';
+  [...sheet.querySelectorAll('button')].find(b => b.textContent === 'Save').click(); await settle();
   assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').at(-1).data, {orderId: 'job1', captainId: null, plannedMinute: null});
   assert.ok(document.querySelector('.unassigned .job'), 'back on the left');
   portal.hide();
@@ -174,40 +179,39 @@ test('15 Dec: up to 3 Captains side by side; a dragged job zooms a column to 15 
   who.value = 'capD'; who.dispatchEvent(new dom.window.Event('change')); await settle();
   cols = [...document.querySelectorAll('.captain-col')];
   assert.deepEqual(cols.map(c => c.dataset.captain), ['capA', 'capB', 'capD']);
-  // Drag-hover for a second: 15-minute slots; leave: hourly again.
-  const colA = cols[0];
-  colA.dispatchEvent(new dom.window.Event('dragenter', {bubbles: true}));
-  await new Promise(r => setTimeout(r, 1100));
+  // Drag over a calendar: a marker says where it lands; resting ~1 s opens 15-minute slots; leaving closes them.
+  const tl = c => document.querySelector(`.captain-col[data-captain="${c}"] .timeline`);
+  const ev = (type, y, extra = {}) => Object.assign(new dom.window.Event(type, {bubbles: true}), {clientX: 120, clientY: y, dataTransfer: {getData: () => 'j1'}}, extra);
+  const colA = document.querySelector('.captain-col[data-captain="capA"]');
+  tl('capA').dispatchEvent(ev('dragover', 480));
+  assert.match(colA.querySelector('.drop-ghost').textContent, /Drop at 11:00 AM/);
+  await new Promise(r => setTimeout(r, 1000));
   assert.ok(colA.classList.contains('hover-zoom'));
   assert.match(colA.querySelector('.snap-hint').textContent, /every 15 minutes/);
-  colA.dispatchEvent(new dom.window.Event('dragleave', {bubbles: true}));
-  await new Promise(r => setTimeout(r, 250));
+  tl('capA').dispatchEvent(ev('dragleave', 480, {relatedTarget: null}));
+  await new Promise(r => setTimeout(r, 300));
   assert.ok(!colA.classList.contains('hover-zoom'));
-  // Drop on 11:15 AM (outside 7–10 AM) for Captain A (covers it): one warning; Cancel keeps it unplanned.
-  const drop = el => { const e = new dom.window.Event('drop', {bubbles: true}); e.dataTransfer = {getData: () => 'j1'}; e.preventDefault = () => {}; el.dispatchEvent(e); };
-  // Hourly view: a drop (even on a 15-minute slot or another job) takes the next free time in the hour.
-  drop(colA.querySelector('.quarter[data-minute="675"]')); await settle();
+  // Hourly view: a drop low in 11 AM still takes the next free time in that hour (11:00), outside 7–10 AM: warn; Cancel saves nothing.
+  tl('capA').dispatchEvent(ev('drop', 500)); await settle();
   let modal = document.querySelector('.modal');
-  assert.match(modal.textContent, /You are planning 11:00 AM\./);
-  [...modal.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); await settle();
-  // 15-minute view on: the exact slot counts.
-  for (const c of ['capA', 'capB']) [...document.querySelectorAll(`.captain-col[data-captain="${c}"] button`)].find(b => b.textContent === '15-minute view').click();
-  await settle();
-  drop(document.querySelector('.captain-col[data-captain="capA"] .quarter[data-minute="675"]')); await settle();
-  modal = document.querySelector('.modal');
-  assert.ok(modal); assert.match(modal.textContent, /Ravi \(A1\) asked for 7 AM to 10 AM\. You are planning 11:15 AM\./);
+  assert.match(modal.textContent, /Ravi \(A1\) asked for 7 AM to 10 AM\. You are planning 11:00 AM\./);
   assert.doesNotMatch(modal.textContent, /does not cover/);
   [...modal.querySelectorAll('button')].find(b => b.textContent === 'Cancel').click(); await settle();
   assert.equal(calls.filter(c => c.name === 'assignPayrollJob').length, 0);
   assert.ok(document.querySelector('.unassigned .job'));
-  // Captain B does not cover Prestige High Fields: both warnings; Plan anyway saves the exact minute.
-  drop(document.querySelector('.captain-col[data-captain="capB"] .quarter[data-minute="675"]')); await settle();
+  // 15-minute view: 240 px an hour, so 11:15 AM is (675 - 300) × 4 = 1500 px down. Captain B does not cover the place: both warnings.
+  for (const c of ['capA', 'capB']) [...document.querySelectorAll(`.captain-col[data-captain="${c}"] button`)].find(b => b.textContent === '15-minute view').click();
+  await settle();
+  tl('capB').dispatchEvent(ev('drop', 1500)); await settle();
   modal = document.querySelector('.modal');
+  assert.match(modal.textContent, /You are planning 11:15 AM\./);
   assert.match(modal.textContent, /Captain B does not cover Prestige High Fields \(works in My Home Avatar\)\./);
   [...modal.querySelectorAll('button')].find(b => b.textContent === 'Plan anyway').click(); await settle();
   assert.deepEqual(calls.find(c => c.name === 'assignPayrollJob').data, {orderId: 'j1', captainId: 'capB', plannedMinute: 675});
-  // Inside the window with the covering Captain: no warning.
-  drop(document.querySelector('.captain-col[data-captain="capA"] .quarter[data-minute="450"]')); await settle();
+  // Drag it again from Captain B's calendar to 7:30 AM on Captain A (covers it, inside the window): no warning.
+  const again = document.querySelector('.captain-col[data-captain="capB"] .cal-job');
+  assert.equal(again.getAttribute('draggable'), 'true');
+  tl('capA').dispatchEvent(ev('drop', (450 - 300) * 4)); await settle();
   assert.equal(document.querySelector('.modal'), null);
   assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').at(-1).data, {orderId: 'j1', captainId: 'capA', plannedMinute: 450});
   portal.hide();

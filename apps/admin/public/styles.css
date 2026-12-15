@@ -321,3 +321,33 @@ a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);fo
 .plan-warning ul{margin:8px 0 16px;padding-left:20px;display:grid;gap:8px}.plan-warning .actions{display:flex;justify-content:flex-end;gap:8px}
 @media(max-width:900px){.calendars{grid-template-columns:1fr}}
 .timeline-scroll{max-height:min(560px,70vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative;margin-top:6px}
+/* 15 Dec 2026 (Aman, second pass): real timeline. 80 px per hour; 240 px per hour in the
+   15-minute view. Jobs sit at their exact time; a marker shows where a dragged job will land. */
+.captain-col{--mh:1.3333px}
+.captain-col.zoom,.captain-col.hover-zoom{--mh:4px}
+.timeline-scroll{height:min(600px,68vh);max-height:none}
+.timeline{position:relative;height:calc(var(--minutes) * var(--mh));margin-left:2px}
+.hour-line,.quarter-line{position:absolute;left:0;right:0;top:calc(var(--at) * var(--mh));border-top:1px solid var(--line);pointer-events:none}
+.hour-line small,.quarter-line small{position:absolute;left:0;top:2px;font-size:12px;color:#5e7087;width:52px}
+.quarter-line{border-top:1px dashed #e3e8ef;opacity:0;transition:opacity .2s}
+.captain-col.zoom .quarter-line,.captain-col.hover-zoom .quarter-line{opacity:1}
+.quarter-line small{font-size:11px;color:#8a97a8}
+.cal-job{position:absolute;margin:0;top:calc(var(--at) * var(--mh) + 1px);height:max(42px,calc(var(--len) * var(--mh) - 2px));
+  left:calc(54px + (100% - 56px) * var(--col) / var(--cols));width:calc((100% - 56px) / var(--cols) - 4px);
+  padding:4px 8px;gap:0;overflow:hidden;font-size:13px;line-height:1.25;border-radius:8px;border-left-width:4px;z-index:2;
+  transition:box-shadow .15s,transform .15s}
+.cal-job strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-job small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.cal-job .cal-status{display:none}
+.captain-col.zoom .cal-job .cal-status,.captain-col.hover-zoom .cal-job .cal-status{display:block}
+.cal-job:hover{box-shadow:0 4px 12px rgba(23,34,49,.12)}
+.cal-job.has-overlap{border-left-color:#a56b08;background:#fff8e8}
+.cal-job.dragging{opacity:.4}
+.cal-job.locked{cursor:not-allowed;border-left-color:#5e7087;background:#f6f9fd}
+.cal-job.locked .cal-status{display:block;color:#5e7087}
+.drop-ghost{position:absolute;left:54px;right:2px;top:calc(var(--at) * var(--mh));height:max(28px,calc(20 * var(--mh)));
+  background:#e0e9ff;outline:2px solid var(--blue);outline-offset:-2px;border-radius:8px;z-index:3;pointer-events:none;display:flex;align-items:center;padding:0 10px}
+.drop-ghost span{font-size:13px;font-weight:600;color:#0f2a80}
+.drop-ghost.refused{background:#fcebea;outline-color:#b3261e}.drop-ghost.refused span{color:#b3261e}
+.job-details p{margin:0 0 8px}.job-details .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+@media(prefers-reduced-motion:reduce){.quarter-line{transition:none}}
