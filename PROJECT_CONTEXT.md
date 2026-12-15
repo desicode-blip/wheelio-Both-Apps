@@ -105,3 +105,7 @@ files (`context/01-PROJECT-CONTEXT.md`, `02-SYSTEM-DESIGN.md`, `03-JOURNEYS.md`)
   (`js/planner-board.js`), which hard-blocks off-window drops and has no collapse; ours warns and
   collapses, as Aman asked. Commit `62d1bb8`.
 - Tests: 340/340 PASS (emulator suite).
+- WhatsApp photo card + late penalties (Aman, 8:53 PM IST): photo link falls back to the photo's
+  Firebase download token (no signBlob on the Functions account); card inline on the job's wash
+  screens only. Late penalties LOCKED (`config/operations.latePenalties`, `LATE_PENALTIES_LOCKED`).
+  Captain 1.0.13 (18). Commits `cbdaddf`, `5dd265b`. Ajay notes: `docs/AJAY-CHANGES-2026-12-15.md`.
