@@ -56,7 +56,7 @@ export async function releaseAppBooking(service, orderId, {captainId, reason}) {
   const ref = service.db.doc(`orders/${orderId}`);
   const released = await service.db.runTransaction(async tx => {
     const o = (await tx.get(ref)).data();
-    if (!o || !isAppBooking(o) || o.captainId !== captainId || o.status !== 'onTheWay' || o.arrivedAt) return false;
+    if (!o || !isAppBooking(o) || o.captainEmployment !== 'payroll' || o.captainId !== captainId || o.status !== 'onTheWay' || o.arrivedAt) return false;
     const cap = await tx.get(service.db.doc(`captains/${captainId}`));
     if (cap.exists) tx.update(cap.ref, {activeJobCount: Math.max(0, (cap.data().activeJobCount ?? 1) - 1), updatedAt: stamp()});
     tx.update(ref, {captainId: null, captain: null, capacityCaptainId: null, captainEmployment: FieldValue.delete(), status: 'searching',
