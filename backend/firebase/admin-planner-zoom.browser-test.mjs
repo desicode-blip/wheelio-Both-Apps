@@ -102,14 +102,16 @@ test('evening move in one drag, again, then back to the list, refresh mid-drag',
   const {chromium} = createRequire(import.meta.url)('playwright');
   const browser = await chromium.launch();
   try {
-    const p = await browser.newPage({viewport: {width: 1440, height: 1000}});
+    // Aman's laptop window (1512 x 772): the calendar runs past the bottom of the window.
+    const p = await browser.newPage({viewport: {width: 1512, height: 772}});
     await p.clock.install();
     await p.goto(`http://127.0.0.1:${server.address().port}/planner-test.html?evening`);
     await p.clock.runFor(50);
     await p.waitForFunction(() => window.ready && document.querySelector('.cal-job[data-id="j3"]'));
     const lane = '.captain-col[data-captain="capA"]';
     const saves = () => p.evaluate(() => window.calls.filter(c => c.n === 'assignPayrollJob').map(c => c.d));
-    const box = () => p.locator(lane + ' .timeline-scroll').boundingBox();
+    // The part of the calendar that is on screen (on a laptop its bottom can be below the window).
+    const box = async () => { const b = await p.locator(lane + ' .timeline-scroll').boundingBox(), vh = p.viewportSize().height, top = Math.max(0, b.y); return {...b, y: top, height: Math.min(b.y + b.height, vh) - top}; };
     const lineY = m => p.evaluate(([sel, m]) => document.querySelector(`${sel} [data-minute="${m}"]`).getBoundingClientRect().top, [lane, m]);
     const ghost = () => p.locator(lane + ' .drop-ghost').textContent();
     // Hold the job at the bottom edge until 8 PM comes into view.
@@ -141,6 +143,7 @@ test('evening move in one drag, again, then back to the list, refresh mid-drag',
     const h = await p.locator(lane + ' .timeline').evaluate(e => e.getBoundingClientRect().height);
     assert.ok(h < 18 * 80 + 200, 'only one hour opened, not the whole day (' + h + ' px)');
     if (process.env.SHOT4) await p.screenshot({path: process.env.SHOT4});
+    assert.match(await ghost(), /Drop at 8:\d\d PM/, 'the marker keeps up with the auto-scroll');
     y = await lineY(1215);
     await p.mouse.move(b.x + b.width * 0.7, y + 6, {steps: 4});
     assert.match(await ghost(), /Drop at 8:15 PM/);

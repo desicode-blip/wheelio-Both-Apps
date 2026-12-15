@@ -54,19 +54,29 @@ Aman asked for all of this to be built and deployed for the 16 Dec launch, witho
 - **It only applies to payroll Captains.** A paused marketplace Captain keeps the jobs they accepted.
 - **Captain app 1.0.12:** "Can't do this job" also shows on app bookings.
 
-## 5. Day planner (62d1bb8, 1e8bbe4, 80a9609)
+## 5. Day planner (62d1bb8, 1e8bbe4, 80a9609; rebuilt 826a3d5, 64fa325, a1592d4 and the edge-marker follow-up)
+Admin-only change: no backend calls changed. It still calls `getPayrollDay` and `assignPayrollJob` (`plannedMinute`).
 - **Columns:** up to 3 Captains side by side. Previous and Next Captains page through them, ✕ closes a column (view only), and "+ Show another Captain" adds one.
-- **Scroll and zoom:**
-  - each column scrolls on its own
-  - the default view is hourly
-  - holding a dragged job on a column for 1 second opens 15-minute slots, with the time under the pointer staying in place
-  - the slots close again 200 ms after the job leaves
-  - "15-minute view" keeps a column zoomed
+- **Timeline lanes** (`apps/admin/public/planner-lane.mjs`):
+  - 80 px per hour from 5 AM; positions are computed in JS (`yOf`, `minuteAt`, `snapAt`)
+  - jobs sit at their exact minute, and overlapping jobs share the row side by side
+  - every unstarted job is draggable again: to another time, another Captain, or back to the list
+  - started jobs show a lock
+  - clicking a card opens a box to set the Captain and exact time
+- **Dragging:**
+  - a "Drop at 8:15 PM" marker follows the pointer
+  - resting about 1 s splits only the hour under the pointer into 15-minute slots; the split follows the pointer to the next hour and closes on leave or drop
+  - "15-minute view" splits the whole day
+  - near the top or bottom edge the calendar scrolls by itself, using the part that is on screen
+  - the customer's window is shaded green; when it is off screen, a chip scrolls to it and takes a drop at the window start
+  - `dragenter` must be cancelled, or Chromium stops sending `dragover`
+- **Refresh:** the 30-second refresh skips a round while a job is being dragged or a box is open, and never replaces the board mid-drag.
 - **Warnings (Aman wants a warning, not a block):** one dialog, with Cancel as the default, when:
   - the time is outside the customer's window
   - the Captain does not cover the place: `coversJob` in payroll.mjs, sent per job as `coveredBy`
-- **Where the warning applies:** dragging a job, dragging a whole group, "Give to" and the "Assign to" menu.
-- **Browser test:** `backend/firebase/admin-planner-zoom.browser-test.mjs` (Playwright, run by hand).
+- **Tests:**
+  - `backend/firebase/admin-payroll-dom.test.mjs` (jsdom)
+  - `backend/firebase/admin-planner-zoom.browser-test.mjs` (Playwright, run by hand), including Aman's case at 1512×772: 8 AM to 8:15 PM in one drag, then 9:30 PM, then back to the list, with a refresh mid-drag
 
 ## 6. WhatsApp photo link, and late penalties locked (cbdaddf, 5dd265b)
 - **`payrollPhotoLink` failed** because the Functions account has no `signBlob` permission. The Token Creator step from 9 Dec is still not done.

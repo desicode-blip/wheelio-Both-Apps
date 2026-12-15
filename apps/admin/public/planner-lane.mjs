@@ -172,7 +172,8 @@ export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderC
   const hideWant = () => { wanted = null; band.hidden = chipUp.hidden = chipDown.hidden = true; };
   const collapse = y => { clearTimers(); ghost.hidden = true; ghostAt = null; hideWant(); if (!fixedZoom) setZoom(null, y); };
   // Edge auto-scroll keeps going while the pointer stays at the edge (dragover pauses when still).
-  const startScroll = speed => { animId++; edgeSpeed = speed; if (!scrolling) scrolling = setInterval(() => { scroller.scrollTop += edgeSpeed; refreshWant(); }, 16); };
+  const startScroll = speed => { animId++; edgeSpeed = speed; if (!scrolling) scrolling = setInterval(() => { scroller.scrollTop += edgeSpeed; refreshWant(); if (lastY != null && !ghost.hidden) show({clientY: lastY}); }, 16); };
+  let lastY = null; // the pointer during edge auto-scroll, so the "Drop at" marker keeps up with the scroll
   function refreshWant() {
     if (!wanted) return;
     const top = scroller.scrollTop, bottom = top + scroller.clientHeight;
@@ -211,7 +212,7 @@ export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderC
       clearTimeout(dwell); dwell = null; anchor = null;
       if (Array.isArray(zoom)) setZoom(null, e.clientY);
       startScroll(Math.sign(into) * Math.round(4 + 26 * Math.min(1, Math.abs(into) / EDGE)));
-      show(e); return;
+      lastY = e.clientY; show(e); return;
     }
     stopScroll();
     const at = snapAt(e.clientY - topOf(), zoom, endMinute);
