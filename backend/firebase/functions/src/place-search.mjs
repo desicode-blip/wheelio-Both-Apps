@@ -43,7 +43,7 @@ export class GooglePlaces {
     const p=await this.requestJson('places/'+encodeURIComponent(id)+'?languageCode=en&sessionToken='+encodeURIComponent(token),null,'id,displayName,formattedAddress,addressComponents,location');
     if(!placeId(p.id)||p.id!==id||!validPosition(p.location)||component(p,'country')?.shortText!=='IN')fail('failed-precondition','Choose an address in India.');
     const pick=(...types)=>types.map(t=>component(p,t)?.longText).find(Boolean)??'';
-    return {placeId:p.id,name:String(p.displayName?.text??'').slice(0,120),address:String(p.formattedAddress??'').slice(0,400),area:pick('sublocality_level_1','sublocality','neighborhood','route'),city:pick('locality','administrative_area_level_3','administrative_area_level_2'),pincode:pick('postal_code'),latitude:p.location.latitude,longitude:p.location.longitude};
+    return {placeId:p.id,name:String(p.displayName?.text??'').slice(0,120),address:String(p.formattedAddress??'').slice(0,400),area:pick('sublocality_level_1','sublocality','neighborhood','route'),city:pick('locality','administrative_area_level_3','administrative_area_level_2'),state:pick('administrative_area_level_1'),pincode:pick('postal_code'),latitude:p.location.latitude,longitude:p.location.longitude};
   }
 }
 

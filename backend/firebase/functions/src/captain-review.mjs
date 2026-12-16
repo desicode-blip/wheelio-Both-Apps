@@ -7,7 +7,9 @@ export class CaptainReviewError extends Error {
 }
 const fail=(code,message)=>{throw new CaptainReviewError(code,message);};
 const stamp=()=>FieldValue.serverTimestamp();
-const kinds=['aadhaar','selfie','bank'];
+const kinds=['aadhaar','pan','selfie','bank'];
+// 14 Dec 2026: an admin-added Captain's ID photos may sit under kyc/{kycKey}/ (uploaded before they signed in).
+const kycFolder=(id,c)=>/^inv_[a-f0-9]{24}$/.test(c?.kycKey??'')?c.kycKey:id;
 const uid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value)?value:fail('invalid-argument','Choose a Captain application.');
 const millis=value=>value?.toMillis?.()??null;
 const version=s=>s.updateTime?`${s.updateTime.seconds}:${s.updateTime.nanoseconds}`:'';
@@ -50,7 +52,7 @@ export async function getCaptainApplication(service,auth,data){
   await requireCaptainReviewer(service,auth);
   const id=uid(data.captainId),[snapshot,cfg]=await Promise.all([service.db.doc(`captains/${id}`).get(),service.config()]);
   if(!snapshot.exists||snapshot.data().deletionStatus)fail('not-found','This Captain application is unavailable.');
-  const c=snapshot.data(),photos=await Promise.all(kinds.map(async kind=>({kind,available:validImage(await service.evidence.metadata(`kyc/${id}/${kind}.jpg`))})));
+  const c=snapshot.data(),photos=await Promise.all(kinds.map(async kind=>({kind,available:validImage(await service.evidence.metadata(`kyc/${kycFolder(id,c)}/${kind}.jpg`))}))).then(list=>list.filter(p=>p.kind!=='pan'||p.available));
   const history=await snapshot.ref.collection('applicationReviews').orderBy('createdAt','desc').limit(10).get();
   return {...summary(snapshot),workStatus:c.workStatus??null,online:c.online===true,
     coveragePolicy:cfg.coveragePolicy??null,serviceArea:c.serviceArea?{label:c.serviceArea.label,radiusKm:c.serviceArea.radiusKm}:null,requestedSocietyIds:c.requestedSocietyIds??[],societyIds:c.societyIds??[],societies:(cfg.societies??[]).filter(s=>s.active).map(s=>({id:s.id,name:s.name,area:s.area??''})),
@@ -67,7 +69,7 @@ export async function captainReviewEvidence(service,auth,data){
   if(!kinds.includes(kind))fail('invalid-argument','Choose an application photo.');
   const c=(await service.db.doc(`captains/${id}`).get()).data();
   if(!c||c.deletionStatus)fail('not-found','This application is unavailable.');
-  const path=`kyc/${id}/${kind}.jpg`,metadata=await service.evidence.metadata(path);
+  const path=`kyc/${kycFolder(id,c)}/${kind}.jpg`,metadata=await service.evidence.metadata(path);
   if(!validImage(metadata))fail('not-found','This photo has not been uploaded or is no longer available.');
   return {path,contentType:metadata.contentType,generation:metadata.generation};
 }

@@ -207,3 +207,182 @@ table.area-table td{vertical-align:middle}table.area-table tr.base-row td{backgr
 .small-note{font-size:13px;margin-top:12px}
 #pricing-workspace h2{margin-bottom:4px}
 @media(max-width:800px){.filters-top{grid-template-columns:1fr}.filters-row select{min-width:0;width:100%}.filters-row .filter{flex:1 1 140px}}
+/* 14 Dec 2026 (Aman): Home overview (GPT's layout), Add customer and Add Captain */
+.home-kpi strong{font-size:32px}.kpi-sub{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.home-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);gap:20px;align-items:start}
+.home-side{display:flex;flex-direction:column;gap:20px}
+#home-jobs .segmented{margin-bottom:8px}
+table.home-jobs td{vertical-align:middle}.nowrap{white-space:nowrap}
+.alert-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.alert-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;text-decoration:none;color:inherit}
+.alert-item:hover{border-color:#b9c4d0;background:#fafbfd}
+.alert-item strong,.alert-item small{display:block}.alert-item>span:nth-child(2){flex:1}
+.alert-item .dot{width:10px;height:10px;border-radius:50%;background:#d68a00;flex:none}.alert-item.bad .dot{background:var(--red)}
+.alert-item .go{color:var(--muted);font-size:20px}
+.all-clear{display:flex;align-items:center;gap:12px;padding:14px;background:#e9f7ef;border-radius:12px;color:var(--green)}
+.all-clear>span{width:32px;height:32px;border-radius:50%;background:var(--green);color:white;display:grid;place-items:center;font-weight:800;flex:none}
+.all-clear small{display:block;color:#35624a}
+.quick-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quick-action{display:flex;align-items:flex-start;gap:12px;text-align:left;padding:14px;border:1px solid var(--line);border-radius:12px;background:white;color:inherit;text-decoration:none;font-weight:400;min-height:0;height:100%}
+.quick-action:hover{border-color:var(--blue);background:var(--blue-soft)}
+.quick-action strong,.quick-action small{display:block}.quick-action strong{font-weight:700}
+.qa-ico{width:34px;height:34px;border-radius:10px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-weight:800;flex:none}
+body[data-model=payroll] .qa-ico{background:#e6f6ee;color:#0f6b3a}
+a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);font-weight:700;text-decoration:none;min-height:40px;padding:8px 14px}
+.modal-wrap{position:fixed;inset:0;z-index:50;background:rgba(16,24,40,.4);display:grid;place-items:start center;overflow-y:auto;padding:5vh 16px}
+.modal{width:min(640px,100%);background:white;border-radius:18px;box-shadow:0 24px 64px rgba(16,24,40,.3);padding:24px}
+.people-form .field{margin-bottom:14px}.people-form h3{margin:18px 0 8px}
+.people-form .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.people-form input[type=text]{margin-top:6px}
+.phone-field{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;margin-top:6px;overflow:hidden;background:white}
+.phone-field span{padding:0 2px 0 12px;color:var(--muted);font-weight:700}.phone-field input{border:0;margin:0!important;padding:10px 12px;width:100%}
+.phone-field:focus-within{outline:3px solid #96b2ff;outline-offset:2px}.phone-field input:focus-visible{outline:none}
+.people-form .employment-row{margin-top:4px}
+.people-form .chips{margin:4px 0 12px}.people-form .chip b{font-weight:400}
+.people-form .segmented{margin-bottom:10px}
+.confirm-id{background:var(--canvas);border-radius:12px;padding:12px;margin-top:16px}
+.error-text{color:var(--red);font-weight:700}
+@media(max-width:1100px){.home-grid{grid-template-columns:1fr}}
+@media(max-width:600px){.quick-grid,.people-form .two{grid-template-columns:1fr}.modal{padding:18px}.home-kpi strong{font-size:22px}.kpi-sub{font-size:11px}}
+/* 14 Dec 2026 (Aman): one location search everywhere (societies + Google after 3 letters) */
+.place-field{display:block;min-width:0}.place-field>label{margin-bottom:6px}
+.place-box{position:relative}
+.place-box input{width:100%}
+.place-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:60;list-style:none;margin:0;padding:6px;background:white;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(16,24,40,.16);max-height:340px;overflow-y:auto}
+.place-option{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;cursor:pointer}
+.place-option:hover,.place-option.active{background:var(--blue-soft)}
+.place-option>span:nth-child(2){flex:1;min-width:0}.place-option strong,.place-option small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-ico{width:28px;height:28px;border-radius:8px;background:var(--canvas);display:grid;place-items:center;color:var(--muted);flex:none}
+.place-status{display:flex;align-items:center;gap:10px;padding:10px;color:var(--muted);font-size:14px}.place-status .spin{width:16px;height:16px;border-width:2px}
+.place-powered{padding:6px 10px 2px;font-size:11px;color:var(--muted);text-align:right}
+.place-note{display:block;margin-top:4px;font-weight:400}
+.picked-chips{margin:10px 0 4px}.chip.picked{padding-right:4px}.chip.picked button{min-height:26px;min-width:26px;padding:0;border-radius:50%;border:0;background:var(--canvas);font-size:12px}
+.place-grid{align-items:start}
+/* 14 Dec 2026, round 3: required marks, red inline errors, wide pop-up forms, app-style place search,
+   ID uploads, package picker, colour-coded statuses. */
+.req{color:var(--red);font-weight:800}
+.small{font-size:13px}
+.invalid input,.invalid select,.invalid textarea,.invalid .phone-field,input.invalid,.invalid.doc-tile{border-color:var(--red)!important;background:#fff7f6;box-shadow:0 0 0 3px rgba(209,52,30,.12)}
+.invalid>label,.invalid>span,.invalid>legend{color:var(--red)}
+.error-text.inline{display:block;margin-top:5px;font-size:13px}
+.modal.wide{width:min(880px,100%)}
+.customer-form h3{margin:22px 0 10px}
+.customer-form .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;align-items:start}
+.days-box{border:0;padding:0;margin:0}.days-box legend{font-weight:700;margin-bottom:8px}
+.vehicle-row{display:grid;grid-template-columns:1.2fr 1.2fr 1.2fr 1fr 1fr auto;gap:10px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:14px;margin-bottom:10px;background:var(--canvas)}
+.vehicle-row .field{font-size:14px}.vehicle-row input,.vehicle-row select{width:100%}.vehicle-row .other-kind{margin-top:6px}
+.link-button{background:none;border:0;color:var(--red);font-weight:700;padding:10px 4px}
+@media(max-width:800px){.vehicle-row{grid-template-columns:1fr 1fr}}
+.package-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-bottom:14px}
+.package{position:relative;display:flex;flex-direction:column;gap:3px;padding:12px 14px;border:1.5px solid var(--line);border-radius:14px;cursor:pointer;background:white}
+.package input{position:absolute;opacity:0;pointer-events:none}.package small{color:var(--muted);font-size:12px}.package b{margin-top:4px;color:var(--blue)}
+.package:hover{border-color:#9db4f5}.package.picked{border-color:var(--blue);background:var(--blue-soft);box-shadow:0 0 0 3px rgba(31,77,224,.12)}
+.package:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+.place-city{display:flex;align-items:center;gap:8px;margin:2px 0 8px;font-weight:400;font-size:14px}.place-city select,.place-city input{width:auto;min-height:36px;padding:6px 10px;margin:0}
+.place-box .place-search-ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:18px;pointer-events:none}
+.place-box input{padding-left:38px}
+.place-ico{width:40px;height:40px;border-radius:10px;background:var(--blue-soft);color:var(--blue);font-size:16px}
+.place-option .place-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}.place-option .place-name strong{display:inline;font-weight:800}
+.place-option.typed{border-top:1px solid var(--line);border-radius:0 0 9px 9px;margin-top:4px}.place-option.typed small{color:var(--muted)}
+.place-powered{text-align:left;font-size:12px;color:#5e5e5e;padding:8px 10px 4px}
+.doc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:14px}
+.doc-tile{position:relative;display:flex;flex-direction:column;gap:3px;padding:12px;border:1.5px dashed var(--line);border-radius:14px;cursor:pointer;background:white}
+.doc-tile input{position:absolute;inset:0;opacity:0;cursor:pointer}.doc-tile .doc-ico{font-size:20px;color:var(--blue)}.doc-tile.done{border-style:solid;border-color:var(--green);background:#f1faf4}.doc-tile.done small{color:var(--green);font-weight:700}
+.status.s-good{background:#e3f5ea;color:#17703c}.status.s-wait{background:#fff4d6;color:#7a5600}.status.s-bad{background:#fde8e5;color:#b3261e}.status.s-info{background:var(--blue-soft);color:#2147a0}.status.s-off{background:#eef1f4;color:#5b6573}
+.status-select[data-status=active]{border-color:#7cc79a;background:#f1faf4}.status-select[data-status=paused]{border-color:#e6c15a;background:#fffaf0}.status-select[data-status=stopped]{border-color:#c4cad3;background:#f5f6f8}
+.badge#model-badge{white-space:nowrap}
+.alert-item.info .dot{background:var(--blue)}
+.invalid .place-city select,.invalid .place-city input{border-color:var(--line)!important;background:white!important;box-shadow:none!important}
+/* 15 Dec 2026: "new version ready" bar */
+.update-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:60;display:flex;gap:14px;align-items:center;background:#111827;color:#fff;padding:10px 12px 10px 18px;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.25);font-weight:600}
+
+/* 15 Dec 2026: price grid */
+.grid-scroll{overflow-x:auto}.price-table input.price-in{width:84px;min-height:40px}.price-table td:first-child input{width:150px}.price-table .col-split{border-left:2px solid var(--line)}.switch-row{display:flex;gap:24px;flex-wrap:wrap;margin:4px 0 12px}
+/* 15 Dec 2026 (Aman): up to 3 Captains side by side; hourly, zooming to 15-minute slots on drag-hover. */
+.calendars{display:grid;grid-template-columns:repeat(var(--cols,1),minmax(230px,1fr));gap:12px;overflow-x:auto;align-items:start}
+.captain-col{min-width:0}.captain-title{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.icon-close{min-height:32px;width:32px;padding:0;border-radius:50%;line-height:1}
+.captain-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.captain-row .small{min-height:32px;padding:4px 10px;font-size:13px}
+.snap-hint{font-size:12px}.drop-hint{display:block;margin:-4px 0 8px}
+.captain-paging{display:inline-flex;align-items:center;gap:8px;margin-left:auto}
+.captain-col .quarters{display:flex;flex-wrap:wrap;gap:6px}
+.captain-col .quarter{display:contents}
+.captain-col .quarter .q-label{display:none}
+.captain-col .q-jobs{display:contents}
+.captain-col .q-jobs .job{flex:1 1 150px;min-width:0}
+.captain-col.zoom .quarters,.captain-col.hover-zoom .quarters{display:block}
+.captain-col.zoom .quarter,.captain-col.hover-zoom .quarter{display:flex;gap:6px;align-items:flex-start;min-height:44px;border-top:1px dotted var(--line);padding:4px 0;animation:quarter-in .25s cubic-bezier(.2,0,0,1)}
+.captain-col.zoom .quarter .q-label,.captain-col.hover-zoom .quarter .q-label{display:block;width:62px;flex:none;font-size:12px;color:var(--muted,#5e7087)}
+.captain-col.zoom .q-jobs,.captain-col.hover-zoom .q-jobs{display:flex;flex-wrap:wrap;gap:6px;flex:1}
+.captain-col.hover-zoom{border-color:#8ca7ff;box-shadow:0 0 0 2px #e0e9ff}
+.captain-col .quarter.over{background:#e0e9ff;outline:2px solid var(--blue);outline-offset:-2px}
+@keyframes quarter-in{from{opacity:.3;transform:scaleY(.6)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.captain-col .quarter{animation:none!important}}
+.plan-warning ul{margin:8px 0 16px;padding-left:20px;display:grid;gap:8px}.plan-warning .actions{display:flex;justify-content:flex-end;gap:8px}
+@media(max-width:900px){.calendars{grid-template-columns:1fr}}
+.timeline-scroll{max-height:min(560px,70vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative;margin-top:6px}
+/* 15 Dec 2026 (Aman, second pass): real timeline. 80 px per hour; 240 px per hour in the
+   15-minute view. Jobs sit at their exact time; a marker shows where a dragged job will land. */
+.timeline-scroll{height:min(600px,68vh);max-height:none}
+/* Positions are set by planner-lane.mjs: 80 px an hour, and only the hour under a resting pointer
+   opens to 240 px (the whole day with the 15-minute view button). */
+.timeline-wrap{position:relative}
+.timeline{position:relative;margin-left:2px}
+.hour-line,.quarter-line{position:absolute;left:0;right:0;border-top:1px solid var(--line);pointer-events:none}
+.hour-line small,.quarter-line small{position:absolute;left:0;top:2px;font-size:12px;color:#5e7087;width:52px}
+.quarter-line{border-top:1px dashed #e3e8ef;opacity:0;transition:opacity .2s}
+.quarter-line.open{opacity:1}
+.quarter-line small{font-size:11px;color:#8a97a8}
+.cal-job{position:absolute;margin:0;  left:calc(54px + (100% - 56px) * var(--col) / var(--cols));width:calc((100% - 56px) / var(--cols) - 4px);
+  padding:4px 8px;gap:0;overflow:hidden;font-size:13px;line-height:1.25;border-radius:8px;border-left-width:4px;z-index:2;
+  transition:box-shadow .15s,transform .15s}
+.cal-job strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-job small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.cal-job .cal-status{display:none}
+.captain-col.zoom .cal-job .cal-status{display:block}
+.cal-job:hover{box-shadow:0 4px 12px rgba(23,34,49,.12)}
+.cal-job.has-overlap{border-left-color:#a56b08;background:#fff8e8}
+.cal-job.dragging{opacity:.4}
+.cal-job.locked{cursor:not-allowed;border-left-color:#5e7087;background:#f6f9fd}
+.cal-job.locked .cal-status{display:block;color:#5e7087}
+.drop-ghost{position:absolute;left:54px;right:2px;
+  background:#e0e9ff;outline:2px solid var(--blue);outline-offset:-2px;border-radius:8px;z-index:3;pointer-events:none;display:flex;align-items:center;padding:0 10px}
+.drop-ghost span{font-size:13px;font-weight:600;color:#0f2a80}
+.drop-ghost.refused{background:#fcebea;outline-color:#b3261e}.drop-ghost.refused span{color:#b3261e}
+.want-band{position:absolute;left:50px;right:0;background:repeating-linear-gradient(135deg,#e6f8ef 0 8px,#f2fbf6 8px 16px);
+  border-left:3px solid #4bd08c;z-index:0;pointer-events:none;border-radius:4px}
+.want-band small{position:sticky;top:0;display:block;padding:2px 8px;font-size:11px;font-weight:600;color:#15352a}
+.want-chip{position:absolute;left:50px;right:14px;z-index:5;display:flex;align-items:center;justify-content:center;min-height:36px;padding:6px 10px;
+  background:#15352a;color:#fff;border-radius:10px;font-size:12px;font-weight:600;box-shadow:0 4px 12px rgba(23,34,49,.18)}
+.want-chip.up{top:6px}.want-chip.down{bottom:6px}
+.job-details p{margin:0 0 8px}.job-details .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+@media(prefers-reduced-motion:reduce){.quarter-line{transition:none}}
+/* 16 Dec 2026 (Aman): one Captain's month on the Day planner. */
+.month-pane{min-width:0}
+.month-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:6px}
+.month-head select{max-width:240px}
+.month-nav{display:flex;align-items:center;gap:6px}.month-nav strong{min-width:140px;text-align:center}
+.month-sum{margin-left:auto}
+.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.month-dow{font-size:12px;font-weight:600;color:#5e7087;text-transform:uppercase;letter-spacing:.04em;padding:0 4px}
+.month-cell{min-height:104px;border:1px solid var(--line,#dce2e9);border-radius:10px;background:#fff;padding:6px;display:flex;flex-direction:column;gap:4px;transition:background .15s,border-color .15s}
+.month-cell.blank{background:transparent;border-style:dashed;opacity:.4}
+.month-cell.past{background:#f6f9fd}
+.month-cell.today{border-color:#3160ff;box-shadow:inset 0 0 0 1px #3160ff}
+.month-cell.selected .month-date .link{background:#3160ff;color:#fff}
+.month-cell.leave{background:#fff4e0}
+.month-cell.will-fill{background:#e6f8ef;border-color:#4bd08c}
+.month-cell.over{outline:2px solid #3160ff;outline-offset:-2px;background:#eaf0ff}
+.month-date{display:flex;align-items:center;justify-content:space-between}
+.month-date .link{border:0;background:transparent;font-weight:600;font-size:13px;border-radius:999px;min-width:26px;height:26px;padding:0 6px;cursor:pointer;color:#172231}
+.month-date .link:hover{background:#eaf0ff}
+.mchip{font-size:12px;line-height:1.3;padding:3px 6px;border-radius:6px;background:#eaf0ff;border-left:3px solid #3160ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab;user-select:none}
+.mchip b{font-weight:600}
+.mchip.recurring{background:#fff3d1;border-left-color:#c08a12}
+.mchip .rec{color:#7a5300;font-weight:700}
+.mchip.done{background:#e6f8ef;border-left-color:#4bd08c}
+.mchip.locked{cursor:default}
+.mchip.pending{opacity:.55;border-left-style:dashed;cursor:default}
+.mchip.dragging{opacity:.4}
+.recurring-note{background:#fff3d1;border-radius:8px;padding:8px 10px;color:#5c3800}
+@media(max-width:900px){.month-grid{grid-template-columns:repeat(7,minmax(70px,1fr));overflow-x:auto}}

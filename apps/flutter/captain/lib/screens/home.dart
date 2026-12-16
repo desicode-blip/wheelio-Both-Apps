@@ -331,7 +331,10 @@ class _CaptainHomeState extends State<CaptainHome> {
                           children: [
                             WText(store.t('Today', 'आज', 'ఈరోజు'), WType.body),
                             const SizedBox(height: 10),
-                            WText(Fmt.rupees(store.online || store.jobsToday > 0 ? store.earnedToday : 0), WType.hugeMoney, mono: true),
+                            // 16 Dec 2026 (Aman): a payroll Captain is on salary, so the day shows jobs done, not rupees.
+                            store.payrollCaptain
+                                ? WText(store.t('${store.jobsToday} done', '${store.jobsToday} पूरे', '${store.jobsToday} పూర్తి'), WType.hugeMoney, mono: true)
+                                : WText(Fmt.rupees(store.online || store.jobsToday > 0 ? store.earnedToday : 0), WType.hugeMoney, mono: true),
                             const SizedBox(height: 10),
                             Row(
                               children: [
@@ -352,8 +355,10 @@ class _CaptainHomeState extends State<CaptainHome> {
                           decoration: outlinedDecoration(radius: 16),
                           child: Row(
                             children: [
-                              _miniStat(WIcon.rupee, Fmt.rupees(store.earnedToday), store.t('Today', 'आज', 'ఈరోజు')),
-                              Container(width: 1, height: 30, color: WColor.divider),
+                              if (!store.payrollCaptain) ...[
+                                _miniStat(WIcon.rupee, Fmt.rupees(store.earnedToday), store.t('Today', 'आज', 'ఈరోజు')),
+                                Container(width: 1, height: 30, color: WColor.divider),
+                              ],
                               _miniStat(WIcon.check, store.isLive&&store.jobLimit==0?'${store.jobsToday}':'${store.jobsToday}/${store.jobLimit}', store.t('Jobs', 'काम', 'పనులు')),
                               Container(width: 1, height: 30, color: WColor.divider),
                               _miniStat(WIcon.star, store.rating.toStringAsFixed(1), store.t('Rating', 'रेटिंग', 'రేటింగ్')),
@@ -427,7 +432,21 @@ class _CaptainHomeState extends State<CaptainHome> {
                         ],
                       ),
                     ),
-                  ] else if (!store.online && !hasPlan)
+                  ] else if (store.payrollCaptain && !hasPlan)
+                    // 15 Dec 2026 (Aman): a payroll Captain never goes online; the team plans their day.
+                    Padding(
+                      padding: const EdgeInsets.only(top: 34),
+                      child: Column(
+                        children: [
+                          const WIconView(WIcon.calendar, size: 34, color: WColor.secondary),
+                          const SizedBox(height: 8),
+                          WText(store.t('No jobs planned for today yet', 'आज के लिए अभी कोई काम नहीं', 'ఈరోజుకి ఇంకా పనులు లేవు'), WType.section, weight: semibold),
+                          const SizedBox(height: 8),
+                          WText(store.t('Jobs the WashKrew team plans for you show up here by themselves.', 'WashKrew टीम जो काम देगी, वो यहाँ अपने आप दिखेंगे।', 'WashKrew టీమ్ ఇచ్చే పనులు ఇక్కడ ఆటోమేటిక్‌గా కనిపిస్తాయి.'), WType.body),
+                        ],
+                      ),
+                    )
+                  else if (!store.online && !hasPlan)
                     Padding(
                       padding: const EdgeInsets.only(top: 34),
                       child: Column(
@@ -446,7 +465,7 @@ class _CaptainHomeState extends State<CaptainHome> {
           ),
           if (store.online && !store.lowSignal && !(limitReached && store.signedUp))
             _LiveStrip(text: store.t('Online · Looking for jobs near you', 'ऑनलाइन · आपके पास काम ढूँढ रहे हैं', 'ఆన్‌లైన్ · మీ దగ్గర పనులు వెతుకుతున్నాం')),
-          if (!store.online && !hasPlan)
+          if (!store.online && !hasPlan && !store.payrollCaptain)
             WFooter(
               child: WButton(store.t('Go online', 'ऑनलाइन जाएं', 'ఆన్‌లైన్‌కి వెళ్ళండి'), icon: WIcon.power, size: ButtonSize.captain, onTap: () => _setOnline(true)),
             ),
@@ -781,7 +800,7 @@ class _DayPlanState extends State<DayPlan> {
                     const SizedBox(width: 6),
                     Expanded(child: WText(j.society, WType.title, size: 16, maxLines: 1, color: done ? WColor.secondary : WColor.heading)),
                     if (j.extras.monthly && !done) ...[const RecurringTag(), const SizedBox(width: 8)],
-                    WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: done ? WColor.secondary : WColor.heading),
+                    if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: done ? WColor.secondary : WColor.heading),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -829,7 +848,7 @@ class _DayPlanState extends State<DayPlan> {
         children: [
           Row(children: [
             Expanded(child: WText(j.society, WType.title, size: 16, maxLines: 1, color: WColor.muted, decoration: strike)),
-            WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: WColor.muted, decoration: strike),
+            if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: WColor.muted, decoration: strike),
           ]),
           const SizedBox(height: 6),
           Row(children: [
@@ -988,7 +1007,7 @@ class _WindowTimerRow extends StatelessWidget {
             : phase.left <= 25 * 60
             ? store.t('Not started! Go now', 'शुरू नहीं किया! अभी जाएं', 'మొదలుపెట్టలేదు! ఇప్పుడే వెళ్ళండి')
             : store.t('Hurry up', 'जल्दी करें', 'త్వరపడండి'),
-      _PhaseKind.late => store.t('−₹1 every late minute', 'हर लेट मिनट −₹1', 'ప్రతి ఆలస్య నిమిషం −₹1'),
+      _PhaseKind.late => store.latePenalties ? store.t('−₹1 every late minute', 'हर लेट मिनट −₹1', 'ప్రతి ఆలస్య నిమిషం −₹1') : store.t('Late. Finish it today', 'लेट। आज ही पूरा करें', 'ఆలస్యం. ఈరోజే పూర్తి చేయండి'),
       _PhaseKind.none => '',
     };
     return Column(
@@ -1125,7 +1144,7 @@ class _DoneJobSheet extends StatelessWidget {
                 ],
               ),
             ),
-            WText(Fmt.rupees(job.pay), WType.section, weight: semibold, mono: true),
+            if (!context.store.payrollCaptain) WText(Fmt.rupees(job.pay), WType.section, weight: semibold, mono: true),
           ],
         ),
         const SizedBox(height: 14),
@@ -1938,7 +1957,7 @@ class JobsTab extends StatelessWidget {
                       ],
                     ),
                   ),
-                  WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
+                  if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
                 ],
               ),
             ),
@@ -1970,7 +1989,7 @@ class JobsTab extends StatelessWidget {
                         if (store.v2Features) ...[const SizedBox(height: 6), j.extras.monthly ? const RecurringTag() : const OneTimeTag()],
                       ]),
                     ),
-                    WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
+                    if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
                   ],
                 ),
               ),
@@ -2079,7 +2098,7 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
             ),
           ),
           // OP-PAYROLL: a payroll Captain can hand back a job before arriving.
-          if (store.payrollCaptain && store.feature('cantDoButton', marketplace: false) && store.liveOrders[store.current.id]?['arrivedAt'] == null)
+          if (store.payrollCaptain && store.feature('cantDoButton', marketplace: false) && store.liveOrders[store.current.id]?['arrivedAt'] == null && CaptainStore.isTeamJob(store.liveOrders[store.current.id] ?? const {}))
             Container(
               color: WColor.white,
               padding: const EdgeInsets.fromLTRB(WSpace.gutterCaptain, 0, WSpace.gutterCaptain, 8),
@@ -2098,11 +2117,11 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
               tone: Tone.error,
               icon: WIcon.warning,
               title: store.t('Slot is over.', 'समय खत्म।', 'సమయం ముగిసింది.'),
-              text: store.t(
+              text: store.latePenalties ? store.t(
                 'Tap I’m at the vehicle now, or tell us in Help. Otherwise the job is cancelled and a penalty applies.',
                 'अभी ‘मैं गाड़ी के पास हूँ’ दबाएं या मदद में बताएं। नहीं तो काम रद्द होगा और जुर्माना लगेगा।',
                 'ఇప్పుడే ‘నేను వాహనం దగ్గర ఉన్నాను’ నొక్కండి లేదా సహాయంలో చెప్పండి. లేదంటే పని రద్దు, జరిమానా.',
-              ),
+              ) : store.t('Tap I’m at the vehicle now and finish it today, or tell us in Help.', 'अभी ‘मैं गाड़ी के पास हूँ’ दबाएं और आज ही पूरा करें, या मदद में बताएं।', 'ఇప్పుడే ‘నేను వాహనం దగ్గర ఉన్నాను’ నొక్కి ఈరోజే పూర్తి చేయండి, లేదా సహాయంలో చెప్పండి.'),
               actionTitle: store.t('Get help', 'मदद लें', 'సహాయం పొందండి'),
               onAction: () => router.push(const R(N.helpFlow, topic: HelpTopic.job)),
             ),
@@ -2114,7 +2133,7 @@ class _GoToVehicleScreenState extends State<GoToVehicleScreen> {
               tone: Tone.wait,
               icon: WIcon.clock,
               title: store.t('You’re late.', 'आप लेट हैं।', 'మీరు ఆలస్యం.'),
-              text: store.t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.'),
+              text: store.latePenalties ? store.t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.') : store.t('Reach now and finish it today.', 'अभी पहुँचें और आज ही पूरा करें।', 'ఇప్పుడే చేరుకుని ఈరోజే పూర్తి చేయండి.'),
             ),
           ),
         const SizedBox(height: 10),

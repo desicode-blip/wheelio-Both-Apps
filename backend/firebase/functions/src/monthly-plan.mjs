@@ -17,6 +17,7 @@
 //     the existing rules, against its share (partial refunds on the one payment).
 import {createHash} from 'node:crypto';
 import {Timestamp} from 'firebase-admin/firestore';
+import {findVehicleType} from './vehicle-types.mjs';
 
 export class MonthlyPlanError extends Error {constructor(code,message){super(message);this.code=code;}}
 const fail=(code,message)=>{throw new MonthlyPlanError(code,message);};
@@ -43,10 +44,15 @@ export function planVisits(start,weekdays){
 
 // Aman's monthly tariff (rupees), as the app shows it: base + per-day × days a week,
 // + tier and interior allowances per day. config.monthlyPlanPricing.{car,bike} overrides.
-const DEFAULT_PRICING={car:{base:199,perDay:106,levelPerDay:72,interiorPerDay:80},bike:{base:99,perDay:66,levelPerDay:40,interiorPerDay:0}};
+export const DEFAULT_PRICING={car:{base:199,perDay:106,levelPerDay:72,interiorPerDay:80},bike:{base:99,perDay:66,levelPerDay:40,interiorPerDay:0}};
 
+export const planTariff=config=>({car:config?.monthlyPlanPricing?.car??DEFAULT_PRICING.car,bike:config?.monthlyPlanPricing?.bike??DEFAULT_PRICING.bike});
+// 15 Dec 2026 (Aman): each vehicle category can have its own monthly tariff
+// (config.monthlyPlanPricing[kind]); otherwise its class (car or bike) applies.
+export const vehicleClass=(config,kind)=>{const base=findVehicleType(config,kind)?.baseKind??kind;return base==='bike'?'bike':'car';};
 export function planPricePaise(config,kind,frequency,level,coverage){
-  const p=config.monthlyPlanPricing?.[kind==='bike'?'bike':'car']??DEFAULT_PRICING[kind==='bike'?'bike':'car'];
+  const cls=vehicleClass(config,kind);
+  const p=config.monthlyPlanPricing?.[kind]??config.monthlyPlanPricing?.[cls]??DEFAULT_PRICING[cls];
   if(['base','perDay','levelPerDay','interiorPerDay'].some(k=>typeof p[k]!=='number'||!Number.isFinite(p[k])||p[k]<0))fail('failed-precondition','Monthly plans are not priced yet.');
   const rupees=p.base+p.perDay*frequency+p.levelPerDay*frequency*LEVELS.indexOf(level)+(coverage==='exteriorInterior'?p.interiorPerDay*frequency:0);
   return Math.round(rupees*100);

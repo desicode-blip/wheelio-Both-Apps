@@ -54,6 +54,7 @@ export async function maintainRetention(s) {
     const locked=await s.db.runTransaction(async tx=>{const d=(await tx.get(doc.ref)).data();if(ms(d?.reviewedAt)!==ms(c.reviewedAt)||d?.kycStatus!==c.kycStatus||d.kycMediaPurgedAt)return false;tx.update(doc.ref,{kycRetentionStatus:'purging'});return true;});
     if(!locked)return;
     await s.evidence.deletePrefix(`kyc/${doc.id}/`);
+    if(/^inv_[a-f0-9]{24}$/.test(c.kycKey??''))await s.evidence.deletePrefix(`kyc/${c.kycKey}/`);
     await doc.ref.update({kycMediaPurgedAt:Timestamp.fromMillis(now),retentionDueAt:FieldValue.delete(),kycRetentionStatus:'purged',kyc:{},aadhaarPhoto:FieldValue.delete(),selfiePhoto:FieldValue.delete(),identityChecks:FieldValue.delete()});
   });
   await page(s,'supportTickets',async doc=>{

@@ -4,8 +4,12 @@ import {getVehiclePricing,updateVehiclePricing} from './vehicle-pricing.mjs';
 import {getAreaPricing,saveAreaPricing,areaPrice} from './area-pricing.mjs';
 import {listCaptainDirectory} from './captain-directory.mjs';
 import * as payroll from './payroll.mjs';
+import {isPayrollWash} from './payroll.mjs';
 import {listAdminCustomers,getAdminCustomer} from './admin-customers.mjs';
+import {linkPayrollCustomer} from './payroll-app.mjs';
+import {preparePayrollAssignment,findPayrollCaptain,payrollReady,assignmentFields} from './app-dispatch.mjs';
 import {setCaptainAccess} from './captain-access.mjs';
+import {getAdminHome,createAdminCustomer,createAdminCaptain,applyInvite,inviteFor,readInviteLink} from './admin-people.mjs';
 import {prepareRefundRequest,listRefundRequests,reviewRefundRequest} from './refund-requests.mjs';
 import {migrateLegacyValue,migrateAfterCommit} from './coupon-migration.mjs';
 import {couponValue} from './coupon-ledger.mjs';
@@ -31,6 +35,7 @@ import {bookingCareFields,offerCareFields,identifyVehicle,washTier,DEFAULT_WASH_
 import {monthlyPlan,planVisitOrders} from './monthly-plan.mjs';
 import {areaPolicy,hasArea,covers,resolveLocation,saveLocation,nearbyCaptains,saveCaptainArea,areaCapacity,areaLock,touchAreaLock,signal,dailyJobCounts,hasDailyCapacity} from './captain-area.mjs';
 import {createWalletTopup,captureWalletTopup,checkWalletTopup} from './wallet-topup.mjs';
+import {allVehicleTypes} from './vehicle-types.mjs';
 
 export class ServiceError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -71,11 +76,16 @@ export class WashKrewService {
   smartPlanPayrollDay(auth,data){return payroll.smartPlanPayrollDay(this,auth,data);}
   setCaptainAccess(auth,data){return setCaptainAccess(this,auth,data);}
   listAdminCustomers(auth,data){return listAdminCustomers(this,auth,data);}
+  // 14 Dec 2026 (Aman): admin Home page, Add customer (Marketplace) and Add Captain. See admin-people.mjs.
+  getAdminHome(auth,data){return getAdminHome(this,auth,data);}
+  createAdminCustomer(auth,data){return createAdminCustomer(this,auth,data);}
+  createAdminCaptain(auth,data){return createAdminCaptain(this,auth,data);}
   getAdminCustomer(auth,data){return getAdminCustomer(this,auth,data);}
   listPayrollBills(auth,data){return payroll.listPayrollBills(this,auth,data);}
   recordPayrollPayment(auth,data){return payroll.recordPayrollPayment(this,auth,data);}
   markPayrollReminder(auth,data){return payroll.markPayrollReminder(this,auth,data);}
   getPayrollDay(auth,data){return payroll.getPayrollDay(this,auth,data);}
+  getCaptainMonth(auth,data){return payroll.getCaptainMonth(this,auth,data);}
   assignPayrollJob(auth,data){return payroll.assignPayrollJob(this,auth,data);}
   setPayrollLeave(auth,data){return payroll.setPayrollLeave(this,auth,data);}
   payrollCantDo(auth,data){return payroll.payrollCantDo(this,auth,data);}
@@ -223,15 +233,20 @@ export class WashKrewService {
       if(!this.recentLoginAfter(auth,previous.deletionStartedAt??previous.updatedAt))fail('failed-precondition','Log in with a fresh SMS code to create this app account again.');
       await this.deleteAccount(auth,{confirm:true,role:previous.deletingRole},{preserveIdentity:true});resumed=true;
     }
-    return this.db.runTransaction(async tx=>{
-      const [profile,captain,config]=await Promise.all([tx.get(ref),tx.get(captainRef),tx.get(this.db.doc('config/operations'))]);
+    const result=await this.db.runTransaction(async tx=>{
+      // 14 Dec 2026: a number added from the admin portal before its first sign-in has an invite.
+      const [profile,captain,config,invite]=await Promise.all([tx.get(ref),tx.get(captainRef),tx.get(this.db.doc('config/operations')),tx.get(inviteFor(this,role,auth.token.phone_number))]);
+      // 15 Dec 2026: an admin-added Captain's temporary record and jobs move to this account.
+      const link=await readInviteLink(tx,this,{role,invite});
+      const useInvite=invite?.exists&&(!(role==='captain'&&captain.exists)||!!link?.temp?.exists);
       const old=profile.data()??{},wholeReset=old.deletionStatus==='completed';
       if(old.deletingRole||old.deletionStatus==='pending')fail('failed-precondition','Account removal is finishing. Try again shortly.');
       if(wholeReset&&!resumed&&!this.recentLoginAfter(auth,old.deletedAt))fail('failed-precondition','Log in with a fresh SMS code to create this app account again.');
       if(old.deletedRoles?.[role]&&!this.recentLoginAfter(auth,old.deletedRoles[role]))fail('failed-precondition','Log in with a fresh SMS code to create this app account again.');
       const roles=wholeReset?[]:old.roles??(profile.exists?['customer',...(captain.exists?['captain']:[])]:[]);
       const newRole=!roles.includes(role)||!!old.deletedRoles?.[role],roleNameKey=role+'Name';
-      const roleName=name||(newRole?'':old[roleNameKey]??(role==='captain'?captain.data()?.name:old.name)??'');
+      const invitedName=useInvite?String(invite.data().name??''):'';
+      const roleName=name||(newRole?invitedName:old[roleNameKey]??(role==='captain'?captain.data()?.name:old.name)??'');
       const values={phone:auth.token.phone_number,roles:[...new Set([...roles,role])],[roleNameKey]:roleName,updatedAt:stamp()};
       if(!profile.exists||wholeReset)tx.set(ref,{...values,name:roleName,email:auth.token.email??'',freeWashes:0,createdAt:stamp()});
       else tx.update(ref,{
@@ -239,7 +254,8 @@ export class WashKrewService {
         ...(roles.includes('captain')&&old.captainName===undefined?{captainName:captain.data()?.name??old.name??''}:{}),
         ...values,...(name&&roles.every(r=>r===role)?{name}:{}),[`deletedRoles.${role}`]:FieldValue.delete(),
       });
-      if(role==='captain'&&!captain.exists)tx.set(captainRef,{
+      if(useInvite)applyInvite(tx,this,{uid,role,invite,captainExists:captain.exists,cfg:config.data()??{},link});
+      else if(role==='captain'&&!captain.exists)tx.set(captainRef,{
         name:roleName,phone:auth.token.phone_number,approved:false,kycStatus:'notSubmitted',online:false,
         societyIds:[],rating:0,ratingCount:0,completedWashes:0,activeJobCount:0,
         paymentMode:config.data()?.paymentMode??'test',createdAt:stamp(),updatedAt:stamp(),
@@ -249,6 +265,9 @@ export class WashKrewService {
       else if(role==='captain'&&(name||(roleName.trim().length>=2&&(captain.data()?.name??'').trim().length<2)))tx.update(captainRef,{name:name||roleName,updatedAt:stamp()});
       return {uid,name:roleName,accountCreated:newRole,needsName:roleName.trim().length<2};
     });
+    // 15 Dec 2026: a payroll customer the admin added with this number sees their plan in the app.
+    if(role==='customer'){try{await linkPayrollCustomer(this,uid,auth.token.phone_number);}catch(e){console.error('Payroll customer link failed',e?.message);}}
+    return result;
   }
   /** v2 (13 Nov): "Is this your vehicle?" from the customer's photos (config.vehicleAi). */
   identifyVehicle(auth, data) { return identifyVehicle(this, auth, data); }
@@ -286,7 +305,7 @@ export class WashKrewService {
       if (!config?.bookingsEnabled) fail('failed-precondition', 'Bookings are not open yet. Please try again once service starts.');
       const customerName=profile.data()?.customerName??profile.data()?.name;
       if (!profile.exists || !customerName) fail('failed-precondition', 'Save your name first.');
-      const baseType = config.vehicleTypes?.find(v => v.kind === vehicleKind && v.active !== false);
+      const baseType = allVehicleTypes(config).find(v => v.kind === vehicleKind && v.active !== false);
       // 14 Nov (Aman): a team test booking (privateConfig/testBookings.uids) skips payment and
       // may use Premium and monthly plans before they're switched on for customers. It is a
       // real order: Captains get the alert, accept, wash and upload photos as usual, but no
@@ -373,7 +392,7 @@ export class WashKrewService {
         aiPhotoConsent:{customer:{...aiChoice,recordedAt:Timestamp.fromMillis(this.now())}},
         ref: `WH-${bookingId.slice(0, 8).toUpperCase()}`, status: 'pendingPayment', paymentStatus: 'unpaid',
         ...(areaPolicy(config)?{coveragePolicy:'captainAreaV1',coverageLocation:{latitude:data.vehiclePosition.latitude,longitude:data.vehiclePosition.longitude}}:{}),
-        vehicleKind, vehicleName: type.name, plate, societyId, societyName: address?.name ?? society.name, area: address?.area ?? society.area, city: address?.city ?? society.city ?? 'Hyderabad',
+        vehicleKind, vehicleName: type.name, vehicleBaseKind: baseType?.baseKind ?? vehicleKind, plate, societyId, societyName: address?.name ?? society.name, area: address?.area ?? society.area, city: address?.city ?? society.city ?? 'Hyderabad',
         pincode: address?.pincode ?? society.pincode ?? '', manualAddress: !!address, addressKey: address ? data.addressKey : null,
         tower, floor, parking, note, washKind: data.washKind, day: data.day, startHour: window.startHour, endHour: window.endHour,
         vehiclePosition: validPosition(data.vehiclePosition) ? {latitude:data.vehiclePosition.latitude,longitude:data.vehiclePosition.longitude} : null,
@@ -619,6 +638,9 @@ export class WashKrewService {
     tx.create(ref.collection('events').doc(), { type, ...details, createdAt: stamp() });
   }
   async prepareOffers(tx,bookingId,o,cfg){
+    // 15 Dec 2026 (Aman): when a payroll Captain can take this booking, no marketplace Captain is
+    // rung; dispatch assigns it to the payroll Captain as soon as the booking is searching.
+    if(o.operatingModel!=='payroll'&&o.autoAssign!==false&&await findPayrollCaptain(this,tx,bookingId,o))return ()=>{};
     const [captains,prior,bookings]=await Promise.all([
       o.coveragePolicy==='captainAreaV1'?nearbyCaptains(this,o.coverageLocation,tx):tx.get(this.db.collection('captains').where('approved','==',true).where('online','==',true).where('societyIds','array-contains',o.societyId)),
       tx.get(this.db.collection('jobOffers').where('orderId','==',bookingId)),
@@ -632,7 +654,7 @@ export class WashKrewService {
       // Online is the Captain's availability choice. A paused mobile app cannot
       // maintain a 60-second Dart timer; it must still receive a coarse push.
       // Claim independently rechecks authenticated eligibility and capacity.
-      return canTakeMarketJobs(c)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&c.online&&d.id!==o.customerId&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
+      return canTakeMarketJobs(c)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&c.online&&d.id!==o.customerId&&!(o.payrollExcluded??[]).includes(d.id)&&c.paymentMode===o.paymentMode&&this.worksWindow(c,o)&&areaFits(c,o,cfg.societies)&&
         !bookings.docs.some(b=>b.id!==bookingId&&b.data().capacityReserved&&!['cancelled','approved'].includes(b.data().status)&&(b.data().captainId??b.data().capacityCaptainId)===d.id&&b.data().paymentMode===o.paymentMode&&dateMillis(b.data().slotStart)<dateMillis(o.slotEnd)&&dateMillis(b.data().slotEnd)>dateMillis(o.slotStart));
     });
     const eligibleIds=new Set(eligible.map(d=>d.id));
@@ -679,12 +701,19 @@ export class WashKrewService {
   async dispatch(bookingId) {
     const ref = this.db.doc(`orders/${id(bookingId)}`);
     await this.advanceWindow(ref);
-    await this.db.runTransaction(async tx=>{
+    const planned=await this.db.runTransaction(async tx=>{
       const [snapshot,config]=await Promise.all([tx.get(ref),tx.get(this.db.doc('config/operations'))]);
-      const o=snapshot.data();if(!o||o.status!=='searching'||o.paymentStatus!=='captured'||dateMillis(o.slotEnd)<=this.now())return;
+      const o=snapshot.data();if(!o||o.status!=='searching'||o.paymentStatus!=='captured'||dateMillis(o.slotEnd)<=this.now())return null;
+      // 15 Dec 2026 (Aman): a paid booking goes to WashKrew's own payroll Captain first.
+      const assign=await preparePayrollAssignment(this,tx,ref,o);
+      if(assign){const captainId=assign();return payroll.seriesKey(o)?captainId:null;}
       const writeOffers=await this.prepareOffers(tx,bookingId,o,config.data());
       writeOffers();
+      return null;
     });
+    // 16 Dec 2026 (Aman): visit 1 of a monthly plan on a payroll Captain puts the plan's later
+    // visits on the same Captain's calendar for the month (they still open on their own day).
+    if(planned){try{await payroll.assignSeries(this,ref,planned,null,'auto');}catch(error){console.error('plan series failed',bookingId,error?.message);}}
   }
   /**
    * 13 Nov (monthly plans): a paid plan visit waits as `scheduled` until about a day ahead,
@@ -700,6 +729,32 @@ export class WashKrewService {
       const windows=(o.requestedWindows??[{startHour:o.startHour,endHour:o.endHour}]).filter(w=>windowTimes(o.day,w).end>this.now());
       if(!windows.length)return 'expired';
       if(windowTimes(o.day,windows[0]).start-this.now()>leadMs||cfg?.bookingsEnabled!==true)return 'wait';
+      // 16 Dec 2026 (Aman): a visit already planned on a payroll Captain (the monthly series)
+      // opens straight on that Captain's calendar. If that Captain can't work that day, or no
+      // Captain was planned, WashKrew's payroll Captains are tried first, then marketplace offers.
+      {
+        const w=windows[0],t=windowTimes(o.day,w),at={...w,slotStart:Timestamp.fromMillis(t.start),slotEnd:Timestamp.fromMillis(t.end)};
+        const [held,leave]=o.captainId?await Promise.all([tx.get(this.db.doc(`captains/${o.captainId}`)),tx.get(this.db.doc(`payrollLeave/${o.captainId}_${o.day}`))]):[null,null];
+        if(held?.exists&&payrollReady(held.data())&&!leave.exists){
+          tx.update(ref,{...at,slotKey:null,status:'onTheWay',capacityReserved:false,bookedAt:Timestamp.fromMillis(this.now()),updatedAt:stamp()});
+          // Already counted in this Captain's activeJobCount when the visit was planned on them.
+          this.event(tx,ref,'planVisitActivated',{status:'onTheWay',captainId:o.captainId});
+          return 'assigned';
+        }
+        const fresh={...o,...at,status:'searching',captainId:null,payrollExcluded:o.captainId?[...(o.payrollExcluded??[]),o.captainId]:o.payrollExcluded};
+        const pick=o.autoAssign===false?null:await findPayrollCaptain(this,tx,ref.id,fresh);
+        if(pick){
+          const c=pick.data();
+          if(held?.exists)tx.update(held.ref,{activeJobCount:Math.max(0,(held.data().activeJobCount??1)-1),updatedAt:stamp()});
+          tx.update(ref,{...at,slotKey:null,capacityReserved:false,bookedAt:Timestamp.fromMillis(this.now()),...assignmentFields(pick.id,c,'auto')});
+          tx.update(pick.ref,{activeJobCount:(c.activeJobCount??0)+1,updatedAt:stamp()});
+          this.event(tx,ref,'planVisitActivated',{status:'onTheWay',captainId:pick.id});
+          return 'assigned';
+        }
+      }
+      // The planned Captain can't take it: it is offered like any booking (cleared in the write below).
+      const unheldCaptain=o.captainId?await tx.get(this.db.doc(`captains/${o.captainId}`)):null;
+      const unheld=o.captainId?{captainId:null,captain:null,captainEmployment:FieldValue.delete()}:{};
       const [slots,captains]=await Promise.all([
         Promise.all(windows.map(w=>tx.get(this.db.doc(`slotCapacity/${capacityKey(o.societyId,o.day,w.startHour,o.paymentMode)}`)))),
         tx.get(this.db.collection('captains').where('approved','==',true).where('societyIds','array-contains',o.societyId)),
@@ -714,9 +769,10 @@ export class WashKrewService {
       const w=windows[i],t=windowTimes(o.day,w);
       const lock=areaChoices?await areaLock(this,tx,areaChoices[i],o,w):null;
       const selected={...w,slotKey:slots[i].id,slotStart:Timestamp.fromMillis(t.start),slotEnd:Timestamp.fromMillis(t.end)};
-      const writeOffers=await this.prepareOffers(tx,ref.id,{...o,...selected},cfg);
+      const writeOffers=await this.prepareOffers(tx,ref.id,{...o,...selected,captainId:null},cfg);
       touchAreaLock(tx,lock);
-      tx.update(ref,{...selected,...(areaChoices?{capacityCaptainId:areaChoices[i]}:{}),status:'searching',capacityReserved:true,bookedAt:Timestamp.fromMillis(this.now()),updatedAt:stamp()});
+      if(unheldCaptain?.exists)tx.update(unheldCaptain.ref,{activeJobCount:Math.max(0,(unheldCaptain.data().activeJobCount??1)-1),updatedAt:stamp()});
+      tx.update(ref,{...unheld,...selected,...(areaChoices?{capacityCaptainId:areaChoices[i]}:{}),status:'searching',capacityReserved:true,bookedAt:Timestamp.fromMillis(this.now()),updatedAt:stamp()});
       tx.set(slots[i].ref,{reserved:(slots[i].data()?.reserved??0)+1},{merge:true});
       this.event(tx,ref,'planVisitActivated',{status:'searching'});
       writeOffers();
@@ -936,6 +992,9 @@ export class WashKrewService {
       const s=await tx.get(ref),o=s.data();
       if(o.captainId!==uid)fail('permission-denied','This job is not yours.');
       if(completed(o))return;
+      // 16 Dec 2026 (Aman): whether this wash pays the Captain follows the Captain's CURRENT
+      // employment (the admin switch), so a job finished after the switch to payroll pays nothing.
+      const payrollWash=action==='finish'&&isPayrollWash(o,(await tx.get(this.db.doc(`captains/${uid}`))).data());
       const early=['arrived','start','finish'].includes(action)&&dateMillis(o.slotStart)>this.now();
       if(early&&!earlyOk(o))fail('failed-precondition','This booking window has not opened yet.');
       let update={updatedAt:stamp(),...(early&&!o.startedEarly?{startedEarly:true}:{})};
@@ -962,7 +1021,8 @@ export class WashKrewService {
       else if(action==='noteHeard'&&active.includes(o.status))update.noteHeard=true;
       else fail('failed-precondition','This action is not available at the current wash stage.');
       tx.update(ref,update); this.event(tx,ref,action,{status:update.status??o.status,captainId:uid});
-      if(action==='finish')tx.set(this.db.doc(`earnings/${orderId}`),{captainId:uid,orderId,paymentMode:o.paymentMode,amount:o.captainPayPaise,status:'awaitingApproval',createdAt:stamp(),updatedAt:stamp()});
+      // 15 Dec 2026: a payroll Captain earns no per-wash amount; the payment stays with WashKrew.
+      if(action==='finish')tx.set(this.db.doc(`earnings/${orderId}`),{captainId:uid,orderId,paymentMode:o.paymentMode,amount:payrollWash?0:o.captainPayPaise,...(payrollWash?{payroll:true,paidTo:'company'}:{}),status:'awaitingApproval',createdAt:stamp(),updatedAt:stamp()});
     });
     return {ok:true};
   }
@@ -1060,9 +1120,13 @@ export class WashKrewService {
       if(o.status!=='photosReady')fail('failed-precondition','The wash is not ready for approval.');
       if(automatic&&(!o.autoApproveAt||dateMillis(o.autoApproveAt)>this.now()))fail('failed-precondition','The review window has not ended.');
       const c=await tx.get(this.db.doc(`captains/${o.captainId}`));
+      const earned=(await tx.get(this.db.doc(`earnings/${orderId}`))).data();
       tx.update(ref,{status:'approved',approvalSource:automatic?'automatic':'customer',approvedAt:stamp(),updatedAt:stamp()});
       tx.update(c.ref,{completedWashes:(c.data()?.completedWashes??0)+1,activeJobCount:Math.max(0,(c.data()?.activeJobCount??1)-1),updatedAt:stamp()});
-      tx.set(this.db.doc(`earnings/${orderId}`),{captainId:o.captainId,orderId,paymentMode:o.paymentMode,amount:o.captainPayPaise,status:'approved',updatedAt:stamp()},{merge:true});
+      // Who is paid was settled when the wash was finished: switching the Captain between payroll
+      // and marketplace while the wash waits for approval never takes away (or adds) pay.
+      const payrollWash=isPayrollWash(o,null)||(earned?earned.payroll===true:isPayrollWash(o,c.data()));
+      tx.set(this.db.doc(`earnings/${orderId}`),{captainId:o.captainId,orderId,paymentMode:o.paymentMode,amount:payrollWash?0:o.captainPayPaise,...(payrollWash?{payroll:true,paidTo:'company'}:{}),status:'approved',updatedAt:stamp()},{merge:true});
       this.event(tx,ref,automatic?'autoApproved':'customerApproved',{status:'approved'});
     });
     return {ok:true};
@@ -1431,7 +1495,8 @@ export class WashKrewService {
     }
     await this.evidence.deletePrefix(`profiles/${uid}/${role}.jpg`);
     if(role==='captain'){
-      for(const prefix of [`kyc/${uid}/`,`identity/${uid}/`])await this.evidence.deletePrefix(prefix);
+      const kycKey=(await captainRef.get()).data()?.kycKey;
+      for(const prefix of [`kyc/${uid}/`,`identity/${uid}/`,...(/^inv_[a-f0-9]{24}$/.test(kycKey??'')?[`kyc/${kycKey}/`]:[])])await this.evidence.deletePrefix(prefix);
       const identityChecks=await this.db.collection('identityChecks').where('captainId','==',uid).get();await commit(identityChecks.docs.map(d=>[d.ref,null]));
       await this.db.recursiveDelete(captainRef);
       await this.db.recursiveDelete(this.db.doc(`captainApplications/${uid}`));

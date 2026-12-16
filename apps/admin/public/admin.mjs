@@ -1,12 +1,16 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 import {getAuth,setPersistence,browserSessionPersistence,GoogleAuthProvider,signInWithPopup,reauthenticateWithPopup,onAuthStateChanged,signOut,connectAuthEmulator} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
 import {getFunctions,httpsCallable,connectFunctionsEmulator} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js';
+import {getStorage,ref as storageRef,uploadBytes} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js';
 import {config} from './config.mjs';
 import {reviewRequirements} from './review-form.mjs';
 import {initPayroll} from './payroll-admin.mjs';
 import {initCustomers} from './customers-admin.mjs';
 import {initCaptains} from './captains-admin.mjs';
 import {initAreaPricing} from './area-pricing-admin.mjs';
+import {renderPriceGrid} from './price-grid-admin.mjs';
+import {initHome} from './home-admin.mjs';
+import {initPeople} from './people-admin.mjs';
 const $=id=>document.getElementById(id),app=initializeApp(config.firebase,'washkrew-admin'),auth=getAuth(app),functions=getFunctions(app,'asia-south1');
 if(config.emulator){
   if(!['localhost','127.0.0.1'].includes(location.hostname)||!config.firebase.projectId.startsWith('demo-'))throw Error('Emulator configuration is restricted to local demo projects.');
@@ -14,12 +18,16 @@ if(config.emulator){
 }
 await setPersistence(auth,browserSessionPersistence);
 const base=config.emulator?'http://127.0.0.1:5001/'+config.firebase.projectId+'/asia-south1/':'https://asia-south1-'+config.firebase.projectId+'.cloudfunctions.net/';
+// 14 Dec 2026 (Aman: login felt slow): wake the first server functions while the person is
+// still choosing a Google account, so they are not cold (2-3 s each) after sign-in. These
+// requests carry no sign-in and are refused by the server; they only start the functions.
+if(!config.emulator){for(const n of ['getPayrollOverview','getAdminHome','listAdminCustomers','listCaptainDirectory','listCaptainApplications','listDeletionRequests'])fetch(base+n,{method:'POST',headers:{'Content-Type':'application/json'},body:'{"data":{}}',keepalive:true}).catch(()=>{});}
 const labels={underReview:'Awaiting review',notSubmitted:'Not submitted',changesRequested:'Corrections requested',approved:'Approved',deactivated:'Deactivated'};
 let deletionCursor=null,deletionGeneration=0;
 let generation=0,selection=0,cursor=null,selected=null,mode='test',busy=false,photoURLs=[];
 // 10 Dec 2026: actions that change things need a Google sign-in from the last 30 minutes.
 // Instead of a separate "Verify Google session" button, re-verify automatically when needed.
-const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel','saveAreaPricing','setCaptainAccess','setCaptainEmployment']);
+const FRESH=new Set(['reviewCaptainApplication','reviewDeletionRequest','reviewCaptainIdentity','updateVehiclePricing','reviewRefundRequest','reviewWashReport','setOperatingModel','saveAreaPricing','setCaptainAccess','setCaptainEmployment','createAdminCustomer','createAdminCaptain']);
 async function reverify(){const u=auth.currentUser;if(!u)return;const provider=new GoogleAuthProvider();provider.setCustomParameters({login_hint:u.email??''});await reauthenticateWithPopup(u,provider);await u.getIdToken(true);}
 async function ensureFresh(){const u=auth.currentUser;if(!u?.getIdTokenResult)return;const t=await u.getIdTokenResult();if(Date.now()-Date.parse(t.authTime)>25*60000)await reverify();}
 let pendingCalls=0;
@@ -39,29 +47,48 @@ function toast(text,kind='ok'){
   t.append(element('span',kind==='ok'?'✓':'!','toast-icon'),element('span',text));document.body.append(t);
   setTimeout(()=>t.classList.add('out'),kind==='ok'?3500:6000);setTimeout(()=>t.remove(),kind==='ok'?4000:6500);
 }
+// 14 Dec 2026 (Aman: an old "Check the name. [400]" stayed on top after a successful save):
+// a success message now clears the red banner.
 function message(text,error=false){
   if(!text||text.endsWith('…')){if(!text){$('message').hidden=true;$('message').textContent='';}return;}
   if(error){$('message').textContent=text;$('message').className='error';$('message').hidden=false;}
+  else{$('message').hidden=true;$('message').textContent='';}
   toast(text,error?'error':'ok');
 }
 const spinner=(text='Loading…')=>{const e=element('div',undefined,'loader');e.append(element('span',undefined,'spin'),element('span',text));return e;};
 const unspin=el=>el.querySelector(':scope > .loader')?.remove();
 // 7 Dec 2026 (OP-PAYROLL): operating-model switch and payroll tools. See payroll-admin.mjs.
-const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace')}):null;
+const payrollPortal=typeof initPayroll==='function'?initPayroll({call:(n,d)=>call(n,d),message,root:$('payroll-workspace'),onCustomerSaved:()=>{homePortal?.load();if(location.hash==='#/customers')customersPortal?.show?.();}}):null;
 // 13 Dec 2026 (Aman): Captains table and prices by area. Both follow the master switch.
+// 14 Dec 2026: declared before the portals below read it (a later declaration crashed the page and the sign-in button did nothing).
+let operatingModel='marketplace';
 const captainsPortal=typeof initCaptains==='function'&&$('captains-directory')?initCaptains({call:(n,d)=>call(n,d),message,root:$('captains-directory'),getModel:()=>operatingModel,onManage:c=>openCaptain(c.id)}):null;
 const areaPricing=typeof initAreaPricing==='function'&&$('area-pricing')?initAreaPricing({call:(n,d)=>call(n,d),message,toast,root:$('area-pricing'),getModel:()=>operatingModel,onSaved:()=>{if(operatingModel!=='payroll')loadVehiclePricing();}}):null;
-const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace'),getModel:()=>operatingModel}):null;
-// 10 Dec 2026 (Aman): side menu + one page at a time. #/customers is home.
-const PAGES=['customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];
+const customersPortal=typeof initCustomers==='function'&&$('customers-workspace')?initCustomers({call:(n,d)=>call(n,d),message,root:$('customers-workspace'),getModel:()=>operatingModel,onAdd:()=>addCustomer()}):null;
+// 14 Dec 2026 (Aman): Home overview page, and adding customers and Captains from the portal.
+const menuCounts={};
+const homePortal=typeof initHome==='function'&&$('home-workspace')?initHome({call:(n,d)=>call(n,d),message,root:$('home-workspace'),switchRoot:$('model-switch'),getModel:()=>operatingModel,getCounts:()=>menuCounts,
+  onAddCustomer:()=>addCustomer(),onAddCaptain:()=>peoplePortal?.addCaptain(),onFind:()=>{location.hash='#/customers';setTimeout(()=>$('quick-phone')?.focus(),50);}}):null;
+// 14 Dec 2026, round 3: Add Captain may upload ID photos to kyc/{key}/ (storage.rules lets an
+// approved reviewer do that only before the Captain record exists).
+const storage=config.emulator?null:getStorage(app);
+const upload=storage?async(path,blob)=>{await uploadBytes(storageRef(storage,path),blob,{contentType:'image/jpeg'});}:null;
+const peoplePortal=typeof initPeople==='function'?initPeople({call:(n,d)=>call(n,d),toast,upload,getModel:()=>operatingModel,getSocieties:()=>homePortal?.data?.societies??[],getPlaces:()=>homePortal?.data?.places??[],
+  onCustomerAdded:async r=>{homePortal?.load();if(!r.invited){location.hash='#/customers';await customersPortal?.search(r.phone);}},
+  onCaptainAdded:async r=>{homePortal?.load();location.hash='#/captains';await loadList();if(r.id)openCaptain(r.id);}}):null;
+// Add customer opens a pop-up where the admin is, in both business modes (it used to jump to Payroll & planner).
+function addCustomer(){if(operatingModel==='payroll')payrollPortal?.addCustomer();else peoplePortal?.addCustomer();}
+if($('add-captain'))$('add-captain').onclick=()=>peoplePortal?.addCaptain();
+// 10 Dec 2026 (Aman): side menu + one page at a time. 14 Dec: #/home is the overview page.
+const PAGES=['home','customers','captains','payroll','reports','refunds','selfies','deletions','pricing'];
 function route(){
-  const page=PAGES.includes(location.hash.replace(/^#\/?/,''))?location.hash.replace(/^#\/?/,''):'customers';
+  const page=PAGES.includes(location.hash.replace(/^#\/?/,''))?location.hash.replace(/^#\/?/,''):'home';
   for(const p of document.querySelectorAll('.page'))p.hidden=p.dataset.page!==page;
   for(const a of document.querySelectorAll('.nav nav a'))a.setAttribute('aria-current',a.dataset.page===page?'page':'false');
-  customersPortal?.close?.();closeCaptain();menu(false);message('');globalThis.scrollTo?.(0,0);
+  customersPortal?.close?.();peoplePortal?.close();closeCaptain();menu(false);message('');globalThis.scrollTo?.(0,0);
 }
 function menu(open){$('nav')?.classList.toggle('open',open);if($('scrim'))$('scrim').hidden=!open;$('menu')?.setAttribute('aria-expanded',String(open));}
-function badge(name,n,more=false){const e=document.querySelector(`[data-count="${name}"]`);if(!e)return;e.textContent=n+(more?'+':'');e.hidden=!n;}
+function badge(name,n,more=false){menuCounts[name]=n;homePortal?.refreshAlerts();const e=document.querySelector(`[data-count="${name}"]`);if(!e)return;e.textContent=n+(more?'+':'');e.hidden=!n;}
 if($('menu')){$('menu').onclick=()=>menu(!$('nav').classList.contains('open'));$('scrim').onclick=()=>menu(false);}
 globalThis.addEventListener?.('hashchange',route);
 if($('quick-search'))$('quick-search').onsubmit=e=>{e.preventDefault();const v=$('quick-phone').value;if(!v.trim())return;if(location.hash!=='#/customers')location.hash='#/customers';customersPortal?.search(v);};
@@ -191,15 +218,14 @@ function accessSection(c){
 }
 // 10 Dec 2026 (Aman): one master switch on the home page. Marketplace and Payroll have
 // different customers, Captains and tools, so the menu and every list follow the mode.
-let operatingModel='marketplace';
-const MODEL_PAGES={marketplace:['customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['customers','captains','payroll','deletions','pricing']};
+const MODEL_PAGES={marketplace:['home','customers','captains','reports','refunds','selfies','deletions','pricing'],payroll:['home','customers','captains','payroll','reports','refunds','selfies','deletions','pricing']};
 function applyModel(m){
-  operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;
+  operatingModel=m==='payroll'?'payroll':'marketplace';document.body.dataset.model=operatingModel;try{localStorage.setItem('washkrew-admin-model',operatingModel);}catch{}
   const allowed=MODEL_PAGES[operatingModel];
   for(const a of document.querySelectorAll('.nav nav a'))a.hidden=!allowed.includes(a.dataset.page);
   let label=null,any=false;const finish=()=>{if(label)label.hidden=!any;};
   for(const e of document.querySelectorAll('.nav nav > *')){if(e.classList.contains('nav-label')){finish();label=e;any=false;}else if(!e.hidden)any=true;}finish();
-  const current=location.hash.replace(/^#\/?/,'');if(current&&!allowed.includes(current))location.hash='#/customers';
+  const current=location.hash.replace(/^#\/?/,'');if(current&&!allowed.includes(current))location.hash='#/home';
   renderModelSwitch();
 }
 function renderModelSwitch(){
@@ -209,31 +235,44 @@ function renderModelSwitch(){
   for(const [m,label] of [['marketplace','Marketplace'],['payroll','Payroll']]){
     const b=element('button',label);b.setAttribute('aria-pressed',String(operatingModel===m));
     b.onclick=()=>{if(operatingModel===m)return;
-      const changes=m==='payroll'?['Customers: only the customers you add yourself (offline, monthly package).','Captains: only payroll Captains; they get planned jobs, no job offers.','Day planner, payments due and alerts appear in the menu.','Refunds, wash problems, selfie checks and pricing are hidden.']:['Customers: people who signed up in the app.','Captains: marketplace Captains; jobs are offered to nearby Captains.','Customers book and pay in the app.','The payroll planner is hidden. Planned payroll jobs stay as they are.'];
+      const changes=m==='payroll'?['Customers still book and pay in the app; their bookings go to your payroll Captains first.','Captains: only payroll Captains; they get planned jobs and app bookings, no job offers.','Day planner, payments due and alerts appear in the menu. You can also add customers yourself.','Refunds, wash problems and selfie checks stay available.']:['Customers: people who signed up in the app.','Captains: marketplace Captains; jobs are offered to nearby Captains.','Customers book and pay in the app.','The payroll planner is hidden. Planned payroll jobs stay as they are.'];
       const yes=element('button','Switch to '+label,'primary'),no=element('button','Cancel'),list=element('ul');for(const t of changes)list.append(element('li',t));
       confirmBox.replaceChildren(element('strong','Switch the whole business to '+label+'?'),list,yes,no);confirmBox.hidden=false;
       no.onclick=()=>{confirmBox.hidden=true;};
-      yes.onclick=async()=>{yes.disabled=true;try{await call('setOperatingModel',{model:m});toast('Switched to '+label+'. Everything now shows '+label+' data.');payrollPortal?.hide();applyModel(m);await loadAll();}catch(e){yes.disabled=false;message(e.message||'Not switched.',true);}};
+      yes.onclick=async()=>{yes.disabled=true;try{await call('setOperatingModel',{model:m});toast('Switched to '+label+'. Everything now shows '+label+' data.');payrollPortal?.hide();homePortal?.reset();applyModel(m);await loadAll();}catch(e){yes.disabled=false;message(e.message||'Not switched.',true);}};
     };seg.append(b);
   }
-  const text=element('div');text.append(element('small','Business mode'),element('strong',payroll?'Payroll: salaried Captains, planned jobs, monthly packages':'Marketplace: customers book in the app, nearby Captains take jobs'));
+  const text=element('div');text.append(element('small','Business mode'),element('strong',payroll?'Payroll: app bookings go to salaried Captains; you can also plan jobs':'Marketplace: customers book in the app, nearby Captains take jobs'));
   root.replaceChildren(text,seg,confirmBox);root.className='model-card'+(payroll?' payroll':'');
 }
 async function loadAll(){
-  const jobs=[loadList(),customersPortal?.show(),loadDeletionRequests(),loadPricingPage()];
+  const jobs=[homePortal?.load(),loadList(),customersPortal?.show(),loadDeletionRequests(),loadPricingPage()];
+  // 15 Dec 2026 (Aman): customers book and pay in the app in both modes, so refunds, wash
+  // problems and selfie checks show in Payroll mode too.
   if(operatingModel==='payroll')jobs.push(payrollPortal?.show());
-  else jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests());
+  jobs.push(loadIdentityReviews(),loadWashReports(),loadRefundRequests());
   await Promise.allSettled(jobs);
 }
 onAuthStateChanged(auth,async user=>{
-  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();captainsPortal?.reset();if($('captain-drawer')){$('captain-drawer').hidden=true;$('captain-scrim').hidden=true;}if($('area-pricing'))$('area-pricing').replaceChildren();
+  generation++;selection++;emptyDetail();$('wash-reports-workspace').hidden=true;$('wash-reports').replaceChildren();$('email').textContent=user?.email??'';$('signin').hidden=!!user;if($('shell'))$('shell').hidden=!user;$('workspace').hidden=true;customersPortal?.hide();captainsPortal?.reset();homePortal?.reset();peoplePortal?.close();for(const k in menuCounts)delete menuCounts[k];if($('captain-drawer')){$('captain-drawer').hidden=true;$('captain-scrim').hidden=true;}if($('area-pricing'))$('area-pricing').replaceChildren();
   reportGeneration++;reportURLs.forEach(u=>URL.revokeObjectURL(u));reportURLs=[];$('refund-workspace').hidden=true;$('refund-requests').replaceChildren();$('pricing-workspace').hidden=true;$('pricing-editor').replaceChildren();refundGeneration++;pricingGeneration++;
   $('identity-workspace').hidden=true;$('identity-checks').replaceChildren();$('deletion-workspace').hidden=true;$('deletion-requests').replaceChildren();deletionGeneration++;
   payrollPortal?.hide();
   if(user){
+    $('signin-note')?.remove();
     route();if($('model-switch'))$('model-switch').replaceChildren(spinner());
-    try{applyModel((await call('getPayrollOverview')).model);}catch(e){message(e.message||'The admin portal could not load.',true);return;}
-    await loadAll();
+    // 14 Dec 2026 (Aman: login felt slow): start every section at once using the last known
+    // business mode, then confirm the mode with the server and reload only if it changed.
+    let cached=null;try{cached=localStorage.getItem('washkrew-admin-model');}catch{}
+    const first=cached?(applyModel(cached),loadAll()):null;
+    let model;try{model=(await call('getPayrollOverview')).model;}catch(e){
+      // 15 Dec 2026: a Google account without admin access goes back to the sign-in card with a
+      // clear message (it used to show the whole portal full of red errors and endless loaders).
+      if(/review access|permission/i.test(e?.message??'')||e?.code==='functions/permission-denied'){const who=user.email;generation++;await signOut(auth);message('');$('signin-note')?.remove();const note=element('p',who+' is not an admin account. Sign in with your WashKrew admin Google account.','error');note.id='signin-note';$('google').before(note);return;}
+      message(e.message||'The admin portal could not load.',true);return;}
+    try{localStorage.setItem('washkrew-admin-model',model==='payroll'?'payroll':'marketplace');}catch{}
+    if(first&&model===operatingModel){await first;return;}
+    applyModel(model);await loadAll();
   }else message('');
 });
 
@@ -370,32 +409,32 @@ async function loadRefundRequests(append=false){
 $('pricing-refresh').onclick=()=>loadPricingPage();
 // 13 Dec 2026 (Aman): Pricing follows the master switch. Marketplace: base price per wash plus
 // prices by area. Payroll: default monthly package plus prices by area.
+// 15 Dec 2026 (Aman): the Customer app's prices for every vehicle and package show in one grid
+// in both modes; prices by area follow below.
 async function loadPricingPage(){
  const payroll=operatingModel==='payroll';
  $('pricing-eyebrow').textContent=payroll?'Payroll':'Marketplace';
- $('pricing-sub').textContent=payroll?'Monthly package prices for payroll customers, by state, city or locality.':'Wash prices in the Customer app, by state, city or locality. Existing bookings keep their price.';
- $('pricing-workspace').hidden=payroll;
- await Promise.allSettled([payroll?null:loadVehiclePricing(),areaPricing?.load()]);
+ $('pricing-sub').textContent='Prices customers see in the Customer app, for every vehicle and package. Existing bookings keep their price.';
+ await Promise.allSettled([loadVehiclePricing(),areaPricing?.load()]);
 }
 async function loadVehiclePricing(){
  const seq=++pricingGeneration,account=auth.currentUser?.uid;if(!account)return;
  $('pricing-workspace').hidden=false;$('pricing-editor').replaceChildren(spinner());
  try{
   const data=await call('getVehiclePricing');if(seq!==pricingGeneration||auth.currentUser?.uid!==account)return;
-  $('pricing-workspace').hidden=false;const box=$('pricing-editor');box.replaceChildren();
-  box.append(element('p','WashKrew commission: '+(data.platformFeeBps/100)+'% of wash value, in addition to actual gateway fees.','muted'));
-  const inputs=[];
-  for(const v of data.vehicleTypes){
-   const label=element('label',v.name+' (₹)'),input=element('input');input.type='text';input.inputMode='decimal';input.value=(v.pricePaise/100).toFixed(2);input.setAttribute('aria-label',v.name+' price in rupees');label.append(input);box.append(label);inputs.push({kind:v.kind,input});
-  }
-  const save=element('button','Save prices','primary'),status=element('p');status.setAttribute('role','status');let saving=false;
-  save.onclick=async()=>{
-   if(saving)return;
-   const prices=inputs.map(({kind,input})=>({kind,pricePaise:/^\d{1,5}(\.\d{1,2})?$/.test(input.value.trim())?Math.round(Number(input.value)*100):null}));
-   if(prices.some(v=>!Number.isInteger(v.pricePaise)||v.pricePaise<100||v.pricePaise>1000000)){status.textContent='Enter prices from ₹1 to ₹10,000.';return;}
-   saving=true;save.disabled=true;
-   try{await call('updateVehiclePricing',{expectedVersion:data.version,prices});await loadVehiclePricing();areaPricing?.load();message('Vehicle prices saved. Existing bookings keep their agreed prices.');}
-   catch(e){status.textContent=e.message;saving=false;save.disabled=false;}
-  };box.append(save,status);
- }catch(e){if(auth.currentUser?.uid===account)message(e.message,true);}
+  renderPriceGrid({root:$('pricing-editor'),data,call,message,onSaved:()=>{loadVehiclePricing();areaPricing?.load();}});
+ }catch(e){if(auth.currentUser?.uid===account){$('pricing-editor').replaceChildren(element('p',e.message||'Prices could not be loaded.','error'));}}
+}
+
+// 15 Dec 2026 (Aman): an admin tab left open keeps running old code after an update, which looks
+// like "the portal does not sync". Every 2 minutes, check whether a new version was published and
+// offer a one-click reload.
+if(!config.emulator){
+  const versionOf=async()=>{const r=await fetch(new URL('admin.mjs',location.href.split('#')[0]),{method:'HEAD',cache:'no-store'});return r.headers.get('etag')||r.headers.get('last-modified')||'';};
+  let first=null;versionOf().then(v=>{first=v;}).catch(()=>{});
+  setInterval(async()=>{
+    if(!first||document.getElementById('new-version'))return;
+    try{const now=await versionOf();if(now&&now!==first){const bar=element('div',undefined,'update-bar');bar.id='new-version';bar.setAttribute('role','status');
+      const b=element('button','Reload now','primary');b.onclick=()=>location.reload();bar.append(element('span','A new version of the admin portal is ready.'),b);document.body.append(bar);}}catch{}
+  },120000);
 }

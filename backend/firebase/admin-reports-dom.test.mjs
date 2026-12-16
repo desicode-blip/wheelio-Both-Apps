@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {JSDOM} from 'jsdom';
 import {reviewRequirements} from '../../apps/admin/public/review-form.mjs';
+import {renderPriceGrid} from '../../apps/admin/public/price-grid-admin.mjs';
 
 const fixture={id:'wash-fixture',reference:'WH-FIXTURE',version:'1:2',kind:'damage',paymentMode:'test',note:'Scratch visible after wash',createdAt:1,media:['customer/front.jpg','captain/after_0.jpg','captain/response.m4a']};
 const settle=async()=>{for(let i=0;i<10;i++)await new Promise(setImmediate);};
@@ -12,7 +13,7 @@ async function portal(call,fetchMedia=async()=>({ok:true,blob:async()=>new Blob(
  const source=(await readFile(new URL('../../apps/admin/public/admin.mjs',import.meta.url),'utf8')).replace(/^import .*;\r?\n/gm,'');
  const dom=new JSDOM(html,{url:'http://localhost/admin/'}),user={uid:'reviewer-fixture',email:'reviewer@example.test',getIdToken:async()=>'demo-token'},auth={currentUser:user};
  let listener;const revoked=[];
- const context=vm.createContext({document:dom.window.document,location:dom.window.location,Intl,URLSearchParams,Blob,console,reviewRequirements,
+ const context=vm.createContext({document:dom.window.document,location:dom.window.location,Intl,URLSearchParams,Blob,console,reviewRequirements,renderPriceGrid,
   config:{firebase:{projectId:'demo-wheelio'},emulator:true},initializeApp:()=>({}),getAuth:()=>auth,getFunctions:()=>({}),
   setPersistence:async()=>{},browserSessionPersistence:{},GoogleAuthProvider:class{},signInWithPopup:async()=>{},reauthenticateWithPopup:async()=>{},signOut:async()=>{},
   connectAuthEmulator:()=>{},connectFunctionsEmulator:()=>{},onAuthStateChanged:(_,fn)=>{listener=fn;},httpsCallable:(_,name)=>async data=>({data:await call(name,data)}),fetch:fetchMedia,
@@ -46,7 +47,8 @@ test('refund form requires confirmation; pricing saves in one click with the dis
  let reviewed=false;const writes=[];
  const p=await portal(async(name,data)=>{
   if(name==='listRefundRequests')return {requests:reviewed?[]:requests};
-  if(name==='getVehiclePricing')return {version:'3:4',platformFeeBps:300,vehicleTypes:[{kind:'bike',name:'Bike',pricePaise:6900}]};
+  if(name==='getVehiclePricing')return {version:'3:4',platformFeeBps:300,vehicleTypes:[{kind:'bike',name:'Bike',pricePaise:6900}],monthlyPlans:false,washTiers:false,
+   grid:[{kind:'bike',name:'Bike',baseKind:'bike',minutes:15,active:true,oneTime:{basic:69,premium:199,extraPremium:249},monthly:{base:99,perDay:66,levelPerDay:40}}]};
   writes.push({name,data});if(name==='reviewRefundRequest')reviewed=true;return {ok:true};
  });
  try{
@@ -59,9 +61,13 @@ test('refund form requires confirmation; pricing saves in one click with the dis
   refund.querySelector('input[type=checkbox]').checked=true;
   issue.click();issue.click();await settle();
   assert.equal(writes.length,1);assert.equal(writes[0].name,'reviewRefundRequest');assert.equal(writes[0].data.expectedVersion,'2:3');assert.equal(writes[0].data.confirm,true);
-  pricing.querySelector('input[type=text]').value='72.35';assert.equal(pricing.querySelector('textarea'),null);
-  pricing.querySelector('button').click();await settle();
-  assert.equal(writes.length,2);assert.equal(writes[1].name,'updateVehiclePricing');assert.equal(writes[1].data.expectedVersion,'3:4');assert.equal(writes[1].data.prices[0].pricePaise,7235);
+  // 15 Dec 2026: the price grid (every vehicle, one-time and monthly) saves in one click.
+  const basic=pricing.querySelector('input.price-in');basic.value='72.35';basic.dispatchEvent(new p.dom.window.Event('input'));
+  assert.match(pricing.textContent,/₹417/,'monthly at 3 days a week is worked out live');
+  pricing.querySelector('#grid-monthly').checked=true;
+  [...pricing.querySelectorAll('button')].find(b=>b.textContent==='Save prices').click();await settle();
+  assert.equal(writes.length,2);assert.equal(writes[1].name,'updateVehiclePricing');assert.equal(writes[1].data.expectedVersion,'3:4');
+  assert.equal(writes[1].data.vehicles[0].oneTime.basic,72.35);assert.equal(writes[1].data.monthlyPlans,true);
  }finally{p.close();}
 });
 test('sign-out discards a late private report response and failed evidence load remains retryable',async()=>{

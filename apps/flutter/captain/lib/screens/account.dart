@@ -415,112 +415,33 @@ class _WLiveBannerState extends State<WLiveBanner> {
   }
 }
 
-// MARK: Change phone (code to the new number)
+// MARK: Phone number (read only)
 
-enum _PhoneStage { number, code, done }
-
-class WChangePhoneScreen extends StatefulWidget {
+/// 16 Dec 2026 (Aman): the Captain account is created with this number, so the app no longer
+/// changes it. To change it, the Captain calls WashKrew and the team checks and changes it.
+class WChangePhoneScreen extends StatelessWidget {
   const WChangePhoneScreen({super.key});
-  @override
-  State<WChangePhoneScreen> createState() => _WChangePhoneScreenState();
-}
-
-class _WChangePhoneScreenState extends State<WChangePhoneScreen> {
-  var stage = _PhoneStage.number;
-  String phone = '';
-  String code = '';
-  bool wrong = false;
-  bool loading = false;
-
-  String get digits {
-    final d = Validators.digitsOnly(phone);
-    return d.length > 10 ? d.substring(0, 10) : d;
-  }
-
-  bool get canSend => Validators.isValidMobile(phone) && digits != context.store.phone;
-
-  Future<void> _send() async {
-    if (!canSend) return;
-    setState(() => loading = true);
-    try { await context.store.requestPhoneChange(digits); }
-    catch (_) { if(mounted)setState(()=>loading=false);return; }
-    if (!mounted) return;
-    setState(() {
-      loading = false;
-      code = '';
-      wrong = false;
-      stage = _PhoneStage.code;
-    });
-  }
-
-  Future<void> _verify() async {
-    if (loading || code.length != 6) return;
-    setState(() => loading = true);
-    final ok = await context.store.confirmPhoneChange(code);
-    if (!mounted) return;
-    setState(() {
-      loading = false;
-      if (ok) {
-        stage = _PhoneStage.done;
-      } else {
-        wrong = true;
-      }
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
     final store = context.store;
     return WScreen(
       gutter: WSpace.gutterCaptain,
-      scrolls: stage != _PhoneStage.done,
       header: WHeader(title: store.t('Phone number', 'फ़ोन नंबर', 'ఫోన్ నంబర్')),
-      footer: stage == _PhoneStage.done
-          ? null
-          : WFooter(
-              child: stage == _PhoneStage.number
-                  ? WButton(store.t('Send code', 'कोड भेजें', 'కోడ్ పంపండి'), size: ButtonSize.captain, enabled: canSend, loading: loading, onTap: _send)
-                  : WButton(store.t('Verify', 'जाँचें', 'ధృవీకరించండి'), size: ButtonSize.captain, enabled: code.length == 6, loading: loading, onTap: _verify),
-            ),
-      children: switch (stage) {
-        _PhoneStage.number => [
-            WTitle(store.t('New number', 'नया नंबर', 'కొత్త నంబర్'), top: 10),
-            WBody(store.t('Now: ${Fmt.phone(store.phone)}. We send a code to the new number.', 'अभी: ${Fmt.phone(store.phone)}। नए नंबर पर कोड भेजेंगे।', 'ఇప్పుడు: ${Fmt.phone(store.phone)}. కొత్త నంబర్‌కి కోడ్ పంపుతాము.'), top: 6, bottom: 18),
-            WPhoneField(number: phone, large: true, onChanged: (v) => setState(() => phone = v)),
-            if (digits == store.phone) Padding(padding: const EdgeInsets.only(top: 8), child: WText(store.t('That’s your current number.', 'यह आपका अभी का नंबर है।', 'ఇది మీ ప్రస్తుత నంబర్.'), WType.caption)),
-          ],
-        _PhoneStage.code => [
-            WTitle(store.t('Enter the code', 'कोड डालें', 'కోడ్ ఎంటర్ చేయండి'), top: 10),
-            WBody(store.t('Sent to ${Fmt.phone(digits)}.', '${Fmt.phone(digits)} पर भेजा।', '${Fmt.phone(digits)} కి పంపాము.'), top: 6, bottom: 22),
-            WOtpField(
-              code: code,
-              error: wrong,
-              boxSize: 48,
-              onChanged: (v) {
-                setState(() {
-                  code = v;
-                  if (wrong && v.length < 6) wrong = false;
-                });
-                if (v.length == 6) _verify();
-              },
-            ),
-            if (wrong) Padding(padding: const EdgeInsets.only(top: 14), child: WText(store.t('Wrong code. Try again.', 'गलत कोड। फिर कोशिश करें।', 'తప్పు కోడ్. మళ్ళీ ప్రయత్నించండి.'), WType.caption, color: WColor.destructive)),
-            if (!context.store.isLive) const Padding(padding: EdgeInsets.only(top: 30), child: WText('Demo code: 123456', WType.caption, color: WColor.muted)),
-          ],
-        _PhoneStage.done => [
-            Expanded(
-              child: WFullState(
-                icon: WIcon.check,
-                tone: Tone.ok,
-                captain: true,
-                title: store.t('Number changed', 'नंबर बदल गया', 'నంబర్ మారింది'),
-                message: store.t('Log in with ${Fmt.phone(store.phone)} from now.', 'अब ${Fmt.phone(store.phone)} से लॉग इन करें।', 'ఇకపై ${Fmt.phone(store.phone)} తో లాగిన్ అవ్వండి.'),
-                primary: store.t('Done', 'ठीक है', 'సరే'),
-                onPrimary: context.router.pop,
-              ),
-            ),
-          ],
-      },
+      footer: WFooter(
+        child: WButton(store.t('Call WashKrew', 'WashKrew को कॉल करें', 'WashKrew కి కాల్ చేయండి'), icon: WIcon.phone, size: ButtonSize.captain, onTap: () => Support.call()),
+      ),
+      children: [
+        WTitle(Fmt.phone(store.phone), top: 10),
+        WBody(
+          store.t(
+            'Your account is made with this number, so it can’t be changed in the app. To change it, call WashKrew. We check it’s you and change it for you.',
+            'आपका खाता इसी नंबर से बना है, इसलिए ऐप में नहीं बदल सकते। बदलने के लिए WashKrew को कॉल करें। हम आपकी पहचान जाँचकर बदल देंगे।',
+            'మీ ఖాతా ఈ నంబర్‌తో తయారైంది, కాబట్టి యాప్‌లో మార్చలేరు. మార్చడానికి WashKrew కి కాల్ చేయండి. మీరేనని చూసి మేమే మారుస్తాము.',
+          ),
+          top: 8,
+        ),
+      ],
     );
   }
 }
@@ -677,7 +598,8 @@ class WNoShowCancelledScreen extends StatelessWidget {
                 'మీరు సమయానికి చేరుకోలేదు, పని అప్‌డేట్ చేయలేదు. యజమానికి పూర్తి డబ్బు తిరిగి వచ్చింది.'),
             center: true),
         const SizedBox(height: 14),
-        Container(
+        // Locked with late penalties (15 Dec 2026). Fill in the amount before unlocking.
+        if (store.latePenalties) Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(color: Tone.error.background, borderRadius: BorderRadius.circular(14)),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

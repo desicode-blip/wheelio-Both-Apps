@@ -345,6 +345,10 @@ class CaptainStore extends ChangeNotifier {
   /// v2 (12 Nov, Aman): the handoff features are standard. `previewFeatures` (7 taps on
   /// Me) now only shows the review tools.
   bool get v2Features => liveConfig['v2Features'] != false;
+  /// 15 Dec 2026 (Aman): late-minute penalties are LOCKED, not removed. A job that runs a little
+  /// late but is done the same day costs the Captain nothing, and the app never mentions a late
+  /// fee. Admin turns them back on, exactly as before, with config/operations.latePenalties = true.
+  bool get latePenalties => !isLive || liveConfig['latePenalties'] == true;
 
   /// 13 Nov (Aman): referrals are "Coming soon" on live until the server runs them.
   bool get referralsLive => !isLive || liveConfig['referrals'] == true || previewUnlock;
@@ -954,7 +958,7 @@ class CaptainStore extends ChangeNotifier {
       WNotifKind.ownerCancelledEarly => t('It’s off your plan. Nothing to do.', 'यह आपके प्लान से हट गया। कुछ नहीं करना है।', 'ఇది మీ ప్లాన్ నుండి తీసేశాం. ఏమీ చేయనక్కర్లేదు.'),
       WNotifKind.gatePassReady => t('Show it at the gate for ${n.plate}.', '${n.plate} के लिए गेट पर दिखाएं।', '${n.plate} కోసం గేట్ వద్ద చూపించండి.'),
       WNotifKind.vehicleHelpAnswered => 'Open the job for the updated parking answer.',
-      WNotifKind.runningLate => t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.'),
+      WNotifKind.runningLate => latePenalties ? t('Reach now. −₹1 for every late minute.', 'अभी पहुँचें। हर लेट मिनट पर −₹1।', 'ఇప్పుడే చేరుకోండి. ప్రతి ఆలస్య నిమిషానికి −₹1.') : t('Reach now and finish it today.', 'अभी पहुँचें और आज ही पूरा करें।', 'ఇప్పుడే చేరుకుని ఈరోజే పూర్తి చేయండి.'),
       WNotifKind.windowOpen => t('Its time window has started. The timer is on.', 'इसका समय शुरू हो गया है। टाइमर चालू है।', 'దీని సమయం మొదలైంది. టైమర్ ఆన్‌లో ఉంది.'),
       WNotifKind.finishSoon => t('You haven’t started yet. Go now to finish on time.', 'आपने अभी शुरू नहीं किया। समय पर पूरा करने के लिए अभी जाएं।', 'మీరు ఇంకా మొదలుపెట్టలేదు. సమయానికి పూర్తి చేయడానికి ఇప్పుడే వెళ్ళండి.'),
       WNotifKind.slotEnded => t('Tap I’m at the vehicle, or tell us in Help. Otherwise the job is cancelled.', '‘मैं गाड़ी के पास हूँ’ दबाएं या मदद में बताएं। नहीं तो काम रद्द होगा।',
@@ -1564,12 +1568,28 @@ class CaptainStore extends ChangeNotifier {
     }
   }
 
+  /// A job the team planned: a payroll job, or an app booking assigned to a payroll Captain.
+  static bool isTeamJob(Map o) => o['operatingModel'] == 'payroll' || o['captainEmployment'] == 'payroll';
+
   WashType _wash(dynamic w) => switch (w) { 'dryDusting' => WashType.dryDusting, 'wetOutsideDryInside' => WashType.wetOutsideDryInside, _ => WashType.wetOutside };
 
   /// 6 Dec (Aman): earliest first; among bookings whose windows overlap, the one nearest
   /// to where the Captain is (or the previous car) goes first. Times are never changed.
   List<Map<String, dynamic>> jobRoute(List<Map<String, dynamic>> orders, dynamic from) {
     DateTime t(Map o, String k) => _date(o[k]) ?? DateTime.now();
+    // 15 Dec 2026 (Aman, audit A09): payroll jobs follow the admin's day plan exactly
+    // (planned time, then plan order), not the customer's window or distance.
+    // 15 Dec 2026: a paid app booking given to a payroll Captain joins the same planned day.
+    if (orders.isNotEmpty && orders.every(isTeamJob)) {
+      int planned(Map o) => (o['plannedMinute'] as num?)?.toInt() ?? ((o['plannedHour'] as num?)?.toInt() ?? (o['startHour'] as num? ?? 0).toInt()) * 60;
+      return [...orders]..sort((a, b) {
+        final day = (a['day'] as String? ?? '').compareTo(b['day'] as String? ?? '');
+        if (day != 0) return day;
+        final at = planned(a).compareTo(planned(b));
+        if (at != 0) return at;
+        return ((a['planSeq'] as num?) ?? 999).compareTo((b['planSeq'] as num?) ?? 999);
+      });
+    }
     final sorted = [...orders]..sort((a, b) => t(a, 'slotStart').compareTo(t(b, 'slotStart')));
     (double, double)? at(dynamic p) => p is Map && p['latitude'] is num && p['longitude'] is num ? ((p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()) : null;
     double gap((double, double)? a, (double, double)? b) {
@@ -1594,18 +1614,21 @@ class CaptainStore extends ChangeNotifier {
   Job _orderJob(Map<String, dynamic> o, JobStatus status) {
     final extras = JobExtras.fromOrder(o), slot = _date(o['slotStart']) ?? DateTime.now(), end = _date(o['slotEnd']) ?? slot;
     // 6 Dec (Aman): the customer's exact booked start, when given, not the rounded hour.
-    final start = extras.startMinute == null ? slot : DateTime(slot.year, slot.month, slot.day).add(Duration(minutes: extras.startMinute!));
+    // 15 Dec 2026: a payroll job shows the time the admin planned it for.
+    final plannedAt = isTeamJob(o) ? (o['plannedMinute'] as num?)?.toInt() ?? ((o['plannedHour'] as num?)?.toInt() == null ? null : (o['plannedHour'] as num).toInt() * 60) : null;
+    final startMinute = plannedAt ?? extras.startMinute;
+    final start = startMinute == null ? slot : DateTime(slot.year, slot.month, slot.day).add(Duration(minutes: startMinute));
     final day = startOfDay(start).difference(startOfDay(DateTime.now())).inDays;
     return Job(
       id: o['id'] as String,
       plate: Fmt.plate(o['plate'] as String? ?? ''),
       type: o['vehicleName'] as String? ?? '',
-      isBike: o['vehicleKind'] == 'bike',
+      isBike: o['vehicleKind'] == 'bike' || o['vehicleBaseKind'] == 'bike',
       pay: (o['captainPayPaise'] as num? ?? 0) / 100,
       tower: o['tower'] as String? ?? '',
       floor: o['floor'] as String? ?? '',
       slot: o['parking'] as String? ?? '',
-      window: _window(start.hour, end.hour),
+      window: _window(plannedAt != null ? slot.hour : start.hour, end.hour),
       time: '${start.hour}:${start.minute.toString().padLeft(2,'0')}',
       distance: o['distanceMetres'] is num ? (o['distanceMetres'] as num)>=1000?'${((o['distanceMetres'] as num)/1000).toStringAsFixed(1)} km':'${(o['distanceMetres'] as num).round()} m' : '—',
       status: status,

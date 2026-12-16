@@ -5,7 +5,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getAuth } from 'firebase-admin/auth';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { orderNotices, pushDelivery } from './notifications.mjs';
 import { getStorage } from 'firebase-admin/storage';
@@ -31,7 +31,7 @@ import {AiPhotoConsentError} from './ai-photo-consent.mjs';
 import {CouponError} from './coupon-ledger.mjs';
 import {VertexVehicleAi,VehicleCareError} from './vehicle-care.mjs';
 import {MonthlyPlanError} from './monthly-plan.mjs';
-import {PayrollError} from './payroll.mjs';
+import {PayrollError,daysAround} from './payroll.mjs';
 import {GoogleAuth} from 'google-auth-library';
 
 initializeApp();
@@ -56,10 +56,20 @@ function service(withPayment = false, withMaps = false) {
       async read(path,generation){const [bytes]=await getStorage().bucket().file(path,{generation}).download();return bytes;},
       async deletePrefix(prefix) { await getStorage().bucket().deleteFiles({prefix}); },
       // OP-PAYROLL: a read-only link to one wash photo for the customer's WhatsApp message.
-      // Needs the Functions service account to have Service Account Token Creator on itself.
-      async signedUrl(path,expires){const [url]=await getStorage().bucket().file(path).getSignedUrl({action:'read',expires});return url;},
+      // A signed link needs Service Account Token Creator on the Functions account (not granted
+      // yet, so "Open WhatsApp" failed, 15 Dec 2026) and lasts at most 7 days. Otherwise the photo
+      // gets a Firebase download token: a long random link to that one photo only.
+      async signedUrl(path,expires){
+        const file=getStorage().bucket().file(path);
+        try{const [url]=await file.getSignedUrl({version:'v4',action:'read',expires:Math.min(expires,Date.now()+7*86400000-60000)});return url;}
+        catch(e){console.warn('signed photo link unavailable, using a download token',e?.message);}
+        const [meta]=await file.getMetadata();
+        let token=String(meta?.metadata?.firebaseStorageDownloadTokens??'').split(',').filter(Boolean)[0];
+        if(!token){token=randomUUID();await file.setMetadata({metadata:{firebaseStorageDownloadTokens:token}});}
+        return `https://firebasestorage.googleapis.com/v0/b/${file.bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+      },
     },
-    accounts:{deleteUser:uid=>getAuth().deleteUser(uid),findByPhone:phone=>getAuth().getUserByPhoneNumber(phone)},
+    accounts:{deleteUser:uid=>getAuth().deleteUser(uid),findByPhone:phone=>getAuth().getUserByPhoneNumber(phone),createByPhone:phoneNumber=>getAuth().createUser({phoneNumber})},
     maps:withMaps?new GoogleRoutes(mapsKey.value()):undefined,
     places:withMaps?new GooglePlaces(mapsKey.value()):undefined,
     photoChecks:new PrivatePhotoChecks(db),
@@ -110,10 +120,15 @@ export const listAdminCustomers = callable('listAdminCustomers');
 export const smartPlanPayrollDay = callable('smartPlanPayrollDay');
 export const setCaptainAccess = callable('setCaptainAccess');
 export const getAdminCustomer = callable('getAdminCustomer');
+// 14 Dec 2026 (Aman): admin Home page, Add customer and Add Captain.
+export const getAdminHome = callable('getAdminHome');
+export const createAdminCustomer = callable('createAdminCustomer');
+export const createAdminCaptain = callable('createAdminCaptain');
 export const listPayrollBills = callable('listPayrollBills');
 export const recordPayrollPayment = callable('recordPayrollPayment');
 export const markPayrollReminder = callable('markPayrollReminder');
 export const getPayrollDay = callable('getPayrollDay');
+export const getCaptainMonth = callable('getCaptainMonth');
 export const assignPayrollJob = callable('assignPayrollJob');
 export const setPayrollLeave = callable('setPayrollLeave');
 export const payrollCantDo = callable('payrollCantDo');
@@ -316,7 +331,7 @@ export const maintainBookings = onSchedule({ schedule: 'every 5 minutes', timeou
     catch(error) { logger.error('Scheduled payment reconciliation failed',{bookingId:doc.id,code:error.code??'provider'}); }
   }
   // 13 Nov (monthly plans): paid plan visits start looking for a Captain about a day ahead.
-  const scheduled = await db.collection('orders').where('status', '==', 'scheduled').limit(200).get();
+  const scheduled = await db.collection('orders').where('status', '==', 'scheduled').where('day', 'in', daysAround(now, 6, 2)).limit(200).get();
   for (const doc of scheduled.docs) {
     try { await backend.activatePlanVisit(doc.id); }
     catch (error) { logger.error('Plan visit activation failed', { bookingId: doc.id, code: error.code ?? 'internal' }); }
@@ -339,7 +354,7 @@ export const maintainBookings = onSchedule({ schedule: 'every 5 minutes', timeou
     if (doc.data().paymentExpiresAt.toMillis() < now)
       await backend.cancel({uid:doc.data().customerId},{orderId:doc.id},{paymentExpired:true});
   }
-  const stalled = await db.collection('orders').where('status', 'in', ['searching', 'onTheWay']).limit(200).get();
+  const stalled = await db.collection('orders').where('status', 'in', ['searching', 'onTheWay']).where('day', 'in', daysAround(now, 6, 0)).limit(200).get();
   for (const doc of stalled.docs) if ((doc.data().status==='searching' ? doc.data().lastSlotEnd??doc.data().slotEnd : doc.data().slotEnd).toMillis() < now) {
     const o = doc.data();
     try { await backend.checkBookingDeadline(doc.id); }

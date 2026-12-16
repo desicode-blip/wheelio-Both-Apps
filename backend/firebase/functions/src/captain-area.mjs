@@ -3,6 +3,7 @@ import {FieldValue} from 'firebase-admin/firestore';
 import {geohashForLocation,geohashQueryBounds} from 'geofire-common';
 import {validPosition,metresBetween} from './geography.mjs';
 import {normalizeWorkingSlots,normalizeWorkingDays,windowTimes} from './booking-policy.mjs';
+import {windowCapacity} from './app-dispatch.mjs';
 
 export const areaPolicy=cfg=>cfg?.coveragePolicy==='captainAreaV1';
 export const hasArea=c=>validPosition(c?.serviceArea?.center)&&Number.isFinite(c.serviceArea.radiusKm)&&c.serviceArea.radiusKm>=1&&c.serviceArea.radiusKm<=10;
@@ -69,13 +70,19 @@ export async function areaCapacity(service,tx,order,windows){
   const [captains,bookings]=await Promise.all([nearbyCaptains(service,order.coverageLocation,tx),tx.get(service.db.collection('orders').where('day','==',order.day))]);
   const assigned=dailyJobCounts(bookings);
   const busy=bookings.docs.filter(d=>d.id!==order.id).map(d=>d.data()).filter(o=>o.paymentMode===order.paymentMode&&o.capacityReserved&& !['cancelled','approved'].includes(o.status));
+  // 15 Dec 2026 (Aman): WashKrew's own payroll Captains are chosen first. They are on shift (no
+  // Online switch needed) and can take several cars in one customer window.
+  const payroll=c=>c.employment==='payroll';
+  const ordered=[...captains.docs].sort((a,b)=>(payroll(b.data())?1:0)-(payroll(a.data())?1:0));
   return windows.map(w=>{
     const times=windowTimes(order.day,w);
-    return captains.docs.find(d=>{
+    return ordered.find(d=>{
       const c=d.data();
+      if(payroll(c)&&(c.deactivated||c.pausedAt))return false;
+      const clashes=busy.filter(o=>(o.captainId??o.capacityCaptainId)===d.id&&o.slotStart?.toMillis()<times.end&&o.slotEnd?.toMillis()>times.start).length;
       // Future slots use the saved roster. An already-started window needs someone online.
-      return (times.start>service.now()||c.online===true)&&hasDailyCapacity(c,assigned.get(d.id)??0)&&d.id!==order.customerId&&c.paymentMode===order.paymentMode&&!['blocked','refresher'].includes(c.workStatus)&&service.worksWindow(c,w,order.day,true)&&
-        !busy.some(o=>(o.captainId??o.capacityCaptainId)===d.id&&o.slotStart?.toMillis()<times.end&&o.slotEnd?.toMillis()>times.start);
+      return (times.start>service.now()||c.online===true||payroll(c))&&hasDailyCapacity(c,assigned.get(d.id)??0)&&d.id!==order.customerId&&c.paymentMode===order.paymentMode&&!['blocked','refresher'].includes(c.workStatus)&&service.worksWindow(c,w,order.day,true)&&
+        clashes<(payroll(c)?windowCapacity(c):1);
     })?.id??null;
   });
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>WashKrew · Admin</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="styles.css"><script type="module" src="admin.mjs"></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>WashKrew · Admin</title><link rel="icon" href="/favicon.svg"><link rel="preconnect" href="https://www.gstatic.com" crossorigin><link rel="preconnect" href="https://identitytoolkit.googleapis.com"><link rel="preconnect" href="https://securetoken.googleapis.com"><link rel="preconnect" href="https://asia-south1-wheelio-apps.cloudfunctions.net" crossorigin><link rel="preconnect" href="https://apis.google.com"><link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js" crossorigin><link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js" crossorigin><link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js" crossorigin><link rel="stylesheet" href="styles.css"><script type="module" src="admin.mjs"></script></head>
 <body><div class="progress" aria-hidden="true"></div>
   <!-- 10 Dec 2026 (Aman): one app shell. Side menu on the left (a hamburger on small screens),
        "Customers" search is the home page, every other tool is its own page. -->
@@ -8,8 +8,9 @@
   </section>
   <div id="shell" class="shell" hidden>
     <aside id="nav" class="nav" aria-label="Main menu">
-      <a class="brand" href="#/customers"><img src="logo.svg" alt="WashKrew" width="140" height="35"></a>
+      <a class="brand" href="#/home"><img src="logo.svg" alt="WashKrew" width="140" height="35"></a>
       <nav>
+        <a href="#/home" data-page="home"><span class="ico" aria-hidden="true">⌂</span>Home</a>
         <a href="#/customers" data-page="customers"><span class="ico" aria-hidden="true">⌕</span>Customers</a>
         <a href="#/captains" data-page="captains"><span class="ico" aria-hidden="true">✦</span>Captains<span class="count" data-count="captains" hidden></span></a>
         <a href="#/payroll" data-page="payroll"><span class="ico" aria-hidden="true">▦</span>Payroll &amp; planner</a>
@@ -32,11 +33,13 @@
       </header>
       <p id="message" role="status" aria-live="polite" hidden></p>
       <main>
-        <div class="page" data-page="customers"><section id="model-switch" class="model-card"></section><section id="customers-workspace"></section></div>
+        <!-- 14 Dec 2026 (Aman): Home is the overview page (GPT's layout): master switch, KPIs, today's jobs, alerts, quick actions. -->
+        <div class="page" data-page="home"><section id="home-workspace"><section id="model-switch" class="model-card"></section></section></div>
+        <div class="page" data-page="customers" hidden><section id="customers-workspace"></section></div>
         <div class="page" data-page="captains" hidden>
           <!-- 13 Dec 2026 (Aman): one searchable Captains table (GPT's layout), following the master switch. -->
           <section id="workspace" hidden>
-            <div class="page-head"><div><p class="eyebrow" id="captains-eyebrow">People &amp; coverage</p><h1>Captains</h1><p class="muted" id="captains-sub">Search, review and manage your Captains.</p></div><div class="tools"><button id="refresh">↻ Refresh</button></div></div>
+            <div class="page-head"><div><p class="eyebrow" id="captains-eyebrow">People &amp; coverage</p><h1>Captains</h1><p class="muted" id="captains-sub">Search, review and manage your Captains.</p></div><div class="tools"><button id="refresh">↻ Refresh</button><button id="add-captain" class="primary">+ Add Captain</button></div></div>
             <div id="captains-directory"></div>
           </section>
           <div class="scrim" id="captain-scrim" hidden></div>
@@ -64,7 +67,7 @@
         </div>
         <div class="page" data-page="pricing" hidden>
           <div class="page-head"><div><p class="eyebrow" id="pricing-eyebrow">Marketplace</p><h1>Pricing</h1><p class="muted" id="pricing-sub">Wash prices for new bookings. Existing bookings keep their price.</p></div><div class="tools"><button id="pricing-refresh">↻ Refresh</button></div></div>
-          <section id="pricing-workspace" class="card" hidden><h2>Base price per wash</h2><div id="pricing-editor"></div></section>
+          <section id="pricing-workspace" class="card" hidden><h2>Prices in the Customer app</h2><div id="pricing-editor"></div></section>
           <!-- 13 Dec 2026 (Aman): prices by state, city and locality, separately for Marketplace and Payroll. -->
           <section id="area-pricing" class="stack"></section>
         </div>

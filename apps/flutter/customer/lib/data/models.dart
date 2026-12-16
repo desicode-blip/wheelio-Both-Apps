@@ -47,13 +47,23 @@ enum WashKind {
 }
 
 class VehicleType {
-  const VehicleType(this.kind, this.name, this.minutes, this.price);
+  // 15 Dec 2026 (Aman): admin can add a vehicle category (config.extraVehicleTypes). Its
+  // config key is [id]; [kind] is the built-in type it looks and washes like.
+  const VehicleType(this.kind, this.name, this.minutes, this.price, [this._id]);
   final VehicleKind kind;
   final String name;
   final int minutes;
   final num price;
+  final String? _id;
+  String get id => _id ?? kind.name;
+  bool get custom => _id != null && _id != kind.name;
 
-  String get shortName => switch (kind) {
+  /// A config or saved key to a type: built-in name, or an admin-added category.
+  static VehicleType? byId(String? id) => all.where((t) => t.id == id).firstOrNull;
+  static VehicleKind kindOf(String? id, [String? baseKind]) =>
+      VehicleKind.values.where((k) => k.name == id).firstOrNull ?? VehicleKind.values.where((k) => k.name == baseKind).firstOrNull ?? VehicleKind.sedan;
+
+  String get shortName => custom ? name : switch (kind) {
     VehicleKind.bike => 'Scooter',
     VehicleKind.hatchback => 'Hatchback',
     VehicleKind.sedan => 'Sedan',

@@ -56,7 +56,10 @@ test('customer detail shows addresses and recent washes; only reviewers can sear
 });
 
 test('10 Dec: master switch filters customers by model', async () => {
-  assert.deepEqual((await service.listAdminCustomers(admin(), {model: 'payroll'})).customers.map(c => c.id), ['pc1']);
+  // 15 Dec 2026 (Aman): app sign-ups are the main customers in Payroll mode too.
+  const p = await service.listAdminCustomers(admin(), {model: 'payroll'});
+  assert.deepEqual(p.customers.map(c => c.id).sort(), ['pc1', 'u1', 'u2']);
+  assert.equal(p.offlineCustomers, 1);
   const m = await service.listAdminCustomers(admin(), {model: 'marketplace'});
   assert.deepEqual(m.customers.map(c => c.id), ['u2', 'u1']);
   assert.ok(!m.localities.some(l => l.count > 1 && l.name === 'Prestige High Fields'));

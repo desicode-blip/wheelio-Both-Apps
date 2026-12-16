@@ -2227,7 +2227,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
     d.applyWalletCredit(credit, enabled: showWallet && _useCredit);
     if(store.isLive){
       d.useFreeWash=false;d.creditApplied=0;d.walletOnly=false;
-      if(d.couponVehicleKind!=d.type?.kind.name||d.couponBasePricePaise!=d.basePricePaise){d.couponAppliedPaise=0;d.couponForfeitPaise=0;d.couponForfeitAccepted=false;}
+      if(d.couponVehicleKind!=d.type?.id||d.couponBasePricePaise!=d.basePricePaise){d.couponAppliedPaise=0;d.couponForfeitPaise=0;d.couponForfeitAccepted=false;}
     }
     final couponPays = store.isLive && d.couponAppliedPaise > 0;
     // Pay waits while a coupon is being checked.

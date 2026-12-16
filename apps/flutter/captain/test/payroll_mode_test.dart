@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:washkrew_captain/data/store.dart';
 import 'package:washkrew_captain/features/payroll_mode.dart';
+import 'package:washkrew_captain/screens/account.dart' show WChangePhoneScreen;
+import 'package:washkrew_captain/screens/wash.dart' show JobDoneScreen;
 import 'package:washkrew_ui/washkrew_ui.dart';
 
 // OP-PAYROLL (7 Dec 2026): payroll Captains see planned jobs only, their work instead of
@@ -80,7 +82,7 @@ void main() {
 
   testWidgets('the WhatsApp card names the customer and the photo', (t) async {
     final s = _payroll()..liveOrders['a'] = _order('a', 'washing', evidence: {'before_0': {'path': 'x'}});
-    await pump(t, s, const Stack(children: [Positioned.fill(child: SizedBox()), WhatsAppPhotoCard()]));
+    await pump(t, s, const WhatsAppPhotoCard(orderId: 'a', stage: 'before'));
     expect(find.text('Send the before photo to Ravi'), findsOneWidget);
     expect(find.text('Open WhatsApp'), findsOneWidget);
     await _shot(t, 'whatsapp_card');
@@ -96,6 +98,31 @@ void main() {
     expect(find.text('1 / 2'), findsOneWidget);
     expect(find.textContaining('₹'), findsNothing);
     await _shot(t, 'my_work');
+    s.dispose();
+  });
+
+  // 16 Dec 2026 (Aman): a payroll Captain's job-done screen says the job is done, with no money,
+  // and it changes the moment the admin switches the Captain back to marketplace.
+  testWidgets('job done: success message for payroll, money for marketplace, switches at once', (t) async {
+    final s = _payroll();
+    await pump(t, s, const JobDoneScreen());
+    expect(find.text('Job done successfully!'), findsOneWidget);
+    expect(find.textContaining('₹'), findsNothing);
+    await _shot(t, 'job_done_payroll');
+    s.set(() => s.liveCaptain = {'employment': 'marketplace', 'features': {}});
+    await t.pumpAndSettle();
+    expect(find.text('Job done successfully!'), findsNothing);
+    s.dispose();
+  });
+
+  // 16 Dec 2026 (Aman): the phone number can't be changed in the app; the Captain calls WashKrew.
+  testWidgets('phone number is read only, with a call button', (t) async {
+    final s = _payroll()..phone = '9876543210';
+    await pump(t, s, const WChangePhoneScreen());
+    expect(find.text('Call WashKrew'), findsOneWidget);
+    expect(find.text('Send code'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    await _shot(t, 'phone_read_only');
     s.dispose();
   });
 }
