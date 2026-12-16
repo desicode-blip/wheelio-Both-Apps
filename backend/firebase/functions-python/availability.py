@@ -59,7 +59,7 @@ def _works(captain: dict, window: dict, day: date, elapsed_minutes: float, whole
 def _covers(captain: dict, position: dict) -> bool:
     area = captain.get("serviceArea") or {}
     center, radius = area.get("center"), area.get("radiusKm")
-    return valid_position(center) and finite_number(radius) and 1 <= radius <= 10 and metres_between(center, position) <= radius * 1000
+    return valid_position(center) and valid_position(position) and finite_number(radius) and 1 <= radius <= 10 and metres_between(center, position) <= radius * 1000
 
 
 def _legacy_area_fits(captain: dict, society_id: str, society: dict) -> bool:
@@ -77,7 +77,7 @@ def _legacy_area_fits(captain: dict, society_id: str, society: dict) -> bool:
     return mode in ("radius", "serviceArea") and valid_position(center) and valid_position(position) and finite_number(radius) and metres_between(center, position) <= radius * 1000
 
 
-def _nearby_captains(db, position: dict) -> list[tuple[str, dict]]:
+def _nearby_captains(db, position: dict, transaction=None) -> list[tuple[str, dict]]:
     if not valid_position(position):
         return []
     key = "serviceArea.geohash"
@@ -86,13 +86,17 @@ def _nearby_captains(db, position: dict) -> list[tuple[str, dict]]:
 
     def read_range(bounds: tuple[str, str]):
         low, high = bounds
-        return list(query.start_at({key: low}).end_at({key: high}).stream())
+        return list(query.start_at({key: low}).end_at({key: high}).stream(transaction=transaction))
 
     matches = {}
-    with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
-        for rows in pool.map(read_range, ranges):
-            for row in rows:
-                matches[row.id] = row.to_dict()
+    if transaction is None:
+        with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+            rows_by_range = list(pool.map(read_range, ranges))
+    else:
+        rows_by_range = [read_range(bounds) for bounds in ranges]
+    for rows in rows_by_range:
+        for row in rows:
+            matches[row.id] = row.to_dict()
     return [(uid, captain) for uid, captain in matches.items() if _covers(captain, position)]
 
 
@@ -105,8 +109,11 @@ def _area_openings(db, data, config, uid, position, windows, day, midnight, now)
         return [False] * len(windows)
     captains = _nearby_captains(db, position)
     orders = [doc.to_dict() for doc in db.collection("orders").where(filter=FieldFilter("day", "==", data["day"])).stream()]
+    return [choice is not None for choice in area_choices(captains, orders, config.get("paymentMode"), uid, windows, day, midnight, now)]
+
+
+def area_choices(captains, orders, mode, uid, windows, day, midnight, now):
     assigned = Counter(order["captainId"] for order in orders if order.get("captainId") and order.get("status") != "cancelled")
-    mode = config.get("paymentMode")
     busy = [order for order in orders if order.get("paymentMode") == mode and order.get("capacityReserved")
             and order.get("status") not in ("cancelled", "approved")]
     elapsed = (now - midnight) / 60
@@ -129,7 +136,8 @@ def _area_openings(db, data, config, uid, position, windows, day, midnight, now)
         payroll_limit = window_limit if whole_number(window_limit) and window_limit > 0 else 6
         return clashes < (payroll_limit if payroll else 1)
 
-    return [any(has_capacity(captain_id, captain, window) for captain_id, captain in captains) for window in windows]
+    preferred = sorted(captains, key=lambda candidate: candidate[1].get("employment") != "payroll")
+    return [next((uid for uid, captain in preferred if has_capacity(uid, captain, window)), None) for window in windows]
 
 
 def _society_openings(db, society_id, config, uid, windows, day, midnight, now):

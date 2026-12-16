@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import re
 import time
 from datetime import UTC, datetime
@@ -12,11 +13,19 @@ from firebase_functions import firestore_fn, https_fn, options
 from firebase_functions.params import SecretParam
 
 import account_actions
+import captain_availability
 from availability import get_availability
+from credits import get_wallet, migrate_legacy_value
+from customer_profile import save_customer_place, set_booking_photo_ai, sync_verified_phone
 from deletion_intake import request_deletion
-from locations import DomainError, check_service_address, match_service_location, phone_actor
+from dispatch import claim_job, dispatch, refresh_captain_offers, reject_job, signal
+from locations import DomainError, area_policy, check_service_address, match_service_location, operations_config, phone_actor
 from notifications import order_notices, save_job_offer, save_notice, send_inbox_push
+from payment_capture import capture_provider_event, check_payment, payment_failed_notice
 from places import GooglePlaces, search_places, select_place
+from razorpay import Razorpay, signature_matches
+from refunds import process_refund, verify_refund_event
+from wallet_topup import create_wallet_topup
 
 firebase_admin.initialize_app()
 options.set_global_options(
@@ -24,6 +33,13 @@ options.set_global_options(
     memory=options.MemoryOption.MB_256, cpu="gcf_gen1", concurrency=1, timeout_sec=60,
 )
 _MAPS_KEY = SecretParam("GOOGLE_MAPS_SERVER_KEY")
+_TEST_KEYS = (SecretParam("RAZORPAY_TEST_KEY_ID"), SecretParam("RAZORPAY_TEST_KEY_SECRET"))
+_LIVE_KEYS = (SecretParam("RAZORPAY_KEY_ID"), SecretParam("RAZORPAY_KEY_SECRET"))
+_WASHKREW_KEYS = (SecretParam("WASHKREW_RAZORPAY_LIVE_KEY_ID"), SecretParam("WASHKREW_RAZORPAY_LIVE_KEY_SECRET"))
+_PAYMENT_SECRETS = [*_TEST_KEYS, *_LIVE_KEYS, *_WASHKREW_KEYS]
+_TEST_WEBHOOK = SecretParam("RAZORPAY_WEBHOOK_SECRET")
+_LIVE_WEBHOOK = SecretParam("RAZORPAY_LIVE_WEBHOOK_SECRET")
+_WASHKREW_WEBHOOK = SecretParam("WASHKREW_RAZORPAY_LIVE_WEBHOOK_SECRET")
 _CORS = options.CorsOptions(cors_origins=[
     "https://wheelio-apps.web.app",
     "https://wheelio-apps.firebaseapp.com",
@@ -42,12 +58,21 @@ def _invoke(request, handler):
     except DomainError as error:
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode(error.code), str(error)) from error
     except Exception as error:
-        logging.error("WashKrew operation failed", extra={"operation": request.raw_request.path.rsplit("/", 1)[-1], "code": type(error).__name__})
+        logging.error("WashKrew operation failed (%s)", type(error).__name__,
+                      extra={"operation": request.raw_request.path.rsplit("/", 1)[-1], "code": type(error).__name__})
         raise https_fn.HttpsError(https_fn.FunctionsErrorCode.INTERNAL, "This action could not be completed. Please try again.") from error
 
 
 def _provider():
     return GooglePlaces(_MAPS_KEY.value) if _MAPS_KEY.value else None
+
+
+def _razorpay_providers():
+    emulated = os.environ.get("FUNCTIONS_EMULATOR") == "true"
+    keys = {"test": _TEST_KEYS}
+    if not emulated:
+        keys.update({"live": _LIVE_KEYS, "washkrew:live": _WASHKREW_KEYS})
+    return {mode: Razorpay(key.value, secret.value) for mode, (key, secret) in keys.items() if key.value and secret.value}
 
 
 def _check_address(db, auth, data):
@@ -66,9 +91,9 @@ def _check_removed_role(db, auth, role):
         raise DomainError("permission-denied", _REMOVED)
 
 
-def _account_call(request, handler, *, role_scoped=False):
+def _account_call(request, handler, *, role_scoped=False, role=None):
     def authorized(db, auth, data):
-        _check_removed_role(db, auth, data.get("role") if role_scoped else None)
+        _check_removed_role(db, auth, data.get("role") if role_scoped else role)
         uid = phone_actor(auth.uid if auth else None, auth.token if auth else {})
         return handler(db, uid, data)
 
@@ -135,6 +160,153 @@ def saveNotificationPreferences(request: https_fn.CallableRequest):
     )
 
 
+@https_fn.on_call(cors=_CORS, invoker="private")
+def saveCaptainServiceArea(request: https_fn.CallableRequest):
+    return _account_call(request, captain_availability.save_service_area, role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def setCaptainPreferences(request: https_fn.CallableRequest):
+    return _account_call(request, captain_availability.set_preferences, role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def setCaptainOnline(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: captain_availability.set_online(db, uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def setCaptainPosition(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: captain_availability.set_position(db, uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def claimJob(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: claim_job(db, uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def rejectJob(request: https_fn.CallableRequest):
+    return _account_call(request, reject_job, role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def getWallet(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: get_wallet(db, uid, time.time_ns() // 1_000_000), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def prepareMyCoupons(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: migrate_legacy_value(db, uid, None, time.time_ns() // 1_000_000), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def saveCustomerPlace(request: https_fn.CallableRequest):
+    return _account_call(request, save_customer_place, role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def syncVerifiedPhone(request: https_fn.CallableRequest):
+    def handle(db, auth, data):
+        _check_removed_role(db, auth, None)
+        token = auth.token if auth else {}
+        uid = phone_actor(auth.uid if auth else None, token)
+        return sync_verified_phone(db, uid, token["phone_number"])
+
+    return _invoke(request, handle)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def setBookingPhotoAi(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: set_booking_photo_ai(db, uid, data, time.time()), role="customer")
+
+
+def _check_payment_call(request, *, verify=False, topup=False):
+    def handle(db, uid, data):
+        return check_payment(db, _razorpay_providers(), uid, data, time.time(), verify=verify, topup=topup)
+
+    return _account_call(request, handle, role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def verifyPayment(request: https_fn.CallableRequest):
+    return _check_payment_call(request, verify=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def checkPayment(request: https_fn.CallableRequest):
+    return _check_payment_call(request)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def createWalletTopup(request: https_fn.CallableRequest):
+    return _account_call(
+        request, lambda db, uid, data: create_wallet_topup(db, _razorpay_providers(), uid, data, time.time()), role="customer",
+    )
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def verifyWalletTopup(request: https_fn.CallableRequest):
+    return _check_payment_call(request, verify=True, topup=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def checkWalletTopup(request: https_fn.CallableRequest):
+    return _check_payment_call(request, topup=True)
+
+
+def _webhook(request, mode, merchant, secret):
+    if request.method != "POST":
+        return https_fn.Response("POST required", status=405)
+    if not secret or not signature_matches(request.get_data(), request.headers.get("X-Razorpay-Signature"), secret):
+        return https_fn.Response("Invalid signature", status=401)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return https_fn.Response("Invalid event", status=400)
+    event = data.get("event")
+    try:
+        payload = data.get("payload") or {}
+        if event in ("payment.captured", "order.paid", "payment.failed"):
+            payment = (payload.get("payment") or {}).get("entity") or {}
+            if event == "payment.failed":
+                payment_failed_notice(firestore.client(), payment, mode)
+            else:
+                if not payment.get("id"):
+                    return https_fn.Response("Missing payment", status=400)
+                capture_provider_event(
+                    firestore.client(), _razorpay_providers(), payment["id"], payment.get("order_id"), mode, merchant, time.time(),
+                )
+        elif event == "refund.processed":
+            refund = (payload.get("refund") or {}).get("entity") or {}
+            if not refund.get("id"):
+                return https_fn.Response("Missing refund", status=400)
+            verify_refund_event(firestore.client(), _razorpay_providers(), refund, mode, merchant, time.time())
+    except Exception as error:
+        logging.error("Payment webhook failed", extra={"code": type(error).__name__})
+        return https_fn.Response("Retry later", status=500)
+    return https_fn.Response("OK")
+
+
+@https_fn.on_request(invoker="private", secrets=[*_PAYMENT_SECRETS, _TEST_WEBHOOK])
+def razorpayWebhook(request: https_fn.Request):
+    return _webhook(request, "test", "trustkeyper", _TEST_WEBHOOK.value)
+
+
+@https_fn.on_request(invoker="private", secrets=[*_PAYMENT_SECRETS, _LIVE_WEBHOOK])
+def razorpayLiveWebhook(request: https_fn.Request):
+    return _webhook(request, "live", "trustkeyper", _LIVE_WEBHOOK.value)
+
+
+@https_fn.on_request(invoker="private", secrets=[*_PAYMENT_SECRETS, _WASHKREW_WEBHOOK])
+def washkrewRazorpayLiveWebhook(request: https_fn.Request):
+    return _webhook(request, "live", "washkrew", _WASHKREW_WEBHOOK.value)
+
+
+@firestore_fn.on_document_created(document="refunds/{orderId}", secrets=_PAYMENT_SECRETS)
+def refundCancelledBooking(event):
+    process_refund(firestore.client(), _razorpay_providers(), event.params["orderId"], time.time())
+
+
 @https_fn.on_request(invoker="private")
 def accountDeletionRequest(request: https_fn.Request):
     def response(body, status=200):
@@ -185,3 +357,34 @@ def notifyJobOffer(event):
 @firestore_fn.on_document_created(document="notifications/{notificationId}")
 def sendInboxPush(event):
     send_inbox_push(firestore.client(), event.params["notificationId"], event.data.to_dict(), datetime.now(UTC))
+
+
+@firestore_fn.on_document_updated(document="orders/{orderId}")
+def dispatchPaidBooking(event):
+    before, after = event.data.before.to_dict(), event.data.after.to_dict()
+    db = firestore.client()
+    keys = ("capacityReserved", "capacityCaptainId", "status", "startHour")
+    if after.get("coveragePolicy") == "captainAreaV1" and any(before.get(key) != after.get(key) for key in keys):
+        _signal_availability(db)
+    if after.get("status") == "searching":
+        dispatch(db, event.params["orderId"], time.time())
+
+
+@firestore_fn.on_document_updated(document="captains/{captainId}")
+def captainCoverageChanged(event):
+    before, after = event.data.before.to_dict(), event.data.after.to_dict()
+    keys = ("approved", "serviceArea", "workingSlots", "workingDays", "workingWindows", "online", "workStatus", "jobLimit", "paymentMode")
+    if all(before.get(key) == after.get(key) for key in keys):
+        return
+    db = firestore.client()
+    if area_policy(operations_config(db)):
+        _signal_availability(db)
+        refresh_captain_offers(db, event.params["captainId"], time.time())
+
+
+def _signal_availability(db):
+    @firestore.transactional
+    def update(tx):
+        signal(db, tx)
+
+    update(db.transaction())

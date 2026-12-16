@@ -107,3 +107,27 @@ class AccountFunctionsTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as origin:
             post(endpoint, data, {"Origin": "https://example.com"})
         self.assertEqual(origin.exception.code, 403)
+
+    def test_saved_places_and_phone_updates_follow_the_authenticated_account(self):
+        self.db.document("config/operations").set({
+            "societies": [{"id": "fixture-place", "name": "Example building", "active": True}],
+        })
+        self.db.document(f"captains/{self.uid}").set({"phone": "+919000000009"})
+        payload = {"societyId": "fixture-place", "tower": "A", "floor": "1"}
+        first = self.call("saveCustomerPlace", payload)
+        self.assertEqual(self.call("saveCustomerPlace", payload), first)
+        self.assertEqual(len(self.profile.get().get("savedPlaces")), 1)
+        expected = "+919000000002"
+        self.assertEqual(self.call("syncVerifiedPhone", {"phone": "+919000000009"}), {"ok": True, "phone": expected})
+        self.assertEqual(self.profile.get().get("phone"), expected)
+        self.assertEqual(self.db.document(f"captains/{self.uid}").get().get("phone"), expected)
+
+    def test_photo_consent_uses_paid_order_and_current_revision(self):
+        order = self.db.document("orders/consent-fixture")
+        order.set({"customerId": self.uid, "status": "washing", "paymentStatus": "unpaid"})
+        fields = {"orderId": order.id, "policyVersion": "vehicle-after-photos-toggle-v2", "expectedRevision": 0}
+        self.assert_callable_error("setBookingPhotoAi", {**fields, "enabled": True}, "FAILED_PRECONDITION")
+        order.update({"paymentStatus": "captured"})
+        self.assertEqual(self.call("setBookingPhotoAi", {**fields, "enabled": True})["revision"], 1)
+        self.assertEqual(self.call("setBookingPhotoAi", {**fields, "enabled": False})["revision"], 2)
+        self.assert_callable_error("setBookingPhotoAi", {**fields, "enabled": True}, "ABORTED")

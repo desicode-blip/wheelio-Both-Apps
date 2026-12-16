@@ -58,8 +58,10 @@ class NotificationEmulatorTest(unittest.TestCase):
             "status": "pending", "expiresAt": end, "captainId": "example-captain", "orderId": order.id,
         })
         notices = {}
-        for _ in range(40):
-            notices = {doc.get("role"): doc.to_dict() for doc in self.db.collection("notifications").stream()}
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            notices = {doc.get("role"): doc.to_dict() for doc in self.db.collection("notifications").stream()
+                       if doc.to_dict().get("orderId") == order.id}
             if set(notices) == {"customer", "captain"}:
                 break
             time.sleep(0.25)
