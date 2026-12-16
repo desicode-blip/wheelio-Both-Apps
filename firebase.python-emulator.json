@@ -1,0 +1,19 @@
+{
+  "functions": [{
+    "source": "backend/firebase/functions-python",
+    "codebase": "wheelio-python-preview",
+    "runtime": "python313",
+    "ignore": ["venv", "**/__pycache__", ".git", ".secret.local", "firebase-debug.log", "tests"]
+  }],
+  "firestore": {
+    "rules": "backend/firebase/firestore.rules",
+    "indexes": "backend/firebase/firestore.indexes.json"
+  },
+  "emulators": {
+    "auth": {"port": 9099},
+    "firestore": {"port": 8080},
+    "functions": {"port": 5001},
+    "ui": {"enabled": false},
+    "singleProjectMode": true
+  }
+}

@@ -1,0 +1,4 @@
+/venv/
+/.env*
+/.secret.local
+/__pycache__/
