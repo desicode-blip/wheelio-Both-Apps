@@ -204,6 +204,24 @@ test('16 Dec: a job finished after the admin switches the Captain to payroll pay
   const e=(await db.doc('earnings/'+id).get()).data();assert.equal(e.amount,0);assert.equal(e.paidTo,'company');
 });
 
+test('16 Dec: a wash finished as a marketplace Captain keeps its pay if the switch to payroll comes before approval',async()=>{
+  await db.doc('captains/team1').update({employment:'marketplace',online:true});
+  const id=await book('settled');
+  let o=await order(id);
+  const claimer=o.captainId??(await offers(id)).find(f=>f.status==='pending')?.captainId;
+  if(!o.captainId)await service.claim(auth(claimer),{orderId:id});
+  o=await order(id);
+  clock=Date.parse('2026-11-01T08:05:00+05:30');
+  const d={orderId:id},me=auth(o.captainId);
+  await service.progress(me,{...d,action:'arrived'});
+  for(let side=0;side<4;side++)await service.evidenceUploaded(me,{...d,stage:'before',side});await service.progress(me,{...d,action:'start'});
+  for(let side=0;side<4;side++)await service.evidenceUploaded(me,{...d,stage:'after',side});await service.progress(me,{...d,action:'finish'});
+  const pay=(await db.doc('earnings/'+id).get()).data().amount;
+  assert.ok(pay>0,'a marketplace wash earns');
+  await service.setCaptainEmployment(admin(),{captainId:o.captainId,employment:'payroll'});
+  await service.approve(customer,d);
+  const e=(await db.doc('earnings/'+id).get()).data();assert.equal(e.amount,pay);assert.equal(e.status,'approved');
+});
 test('planner area check: societies, named places, nearby mapped places and the Captain\'s own map area',async()=>{
   const {coversJob,captainArea}=await import('./functions/src/payroll.mjs');
   const cfg={societies:[{id:'soc_phf',name:'Prestige High Fields',location:{latitude:17.40,longitude:78.40}},{id:'soc_mha',name:'My Home Avatar',location:{latitude:17.60,longitude:78.60}}]};
