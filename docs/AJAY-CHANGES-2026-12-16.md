@@ -67,6 +67,15 @@ The Customer app has no change, and 1.0.7 (12) stays current.
 - **Refresh:** every 30 seconds, as before.
 - **Test:** `admin-planner-zoom.browser-test.mjs`, the month test with real mouse drags.
 
+## 5. Fixes made on the Mac while reviewing, before deploy
+- **Pay is settled when the wash is finished:** `approve()` keeps what `progress('finish')` recorded on the earning. Switching a Captain between payroll and marketplace while a wash waits for approval no longer removes or adds pay.
+- **Month of jobs and the 5-minute checks:** jobs now exist 30 days ahead, so queries with a fixed limit could fill with future jobs and miss today's. These now read only nearby days (`daysAround` in `payroll.mjs`):
+  - `maintainBookings`, missed app bookings (the refund path, limit 200)
+  - `maintainBookings`, `scheduled` plan visits (limit 200)
+  - `sweepPayrollJobs`, late and missed jobs (limit 500)
+- **`activeJobCount`:** a planned plan visit is counted once, when it is planned. `activatePlanVisit` no longer adds it again, and takes it off the planned Captain when someone else gets the visit.
+- **Tested on the Mac** against a small in-memory database only. The emulator suite has not been run on these fixes yet.
+
 ## Tests
 - Backend emulator suite: 342/342 pass. This includes `payroll-month.test.mjs` and the updated `app-dispatch.test.mjs`.
 - Admin DOM and browser tests pass.

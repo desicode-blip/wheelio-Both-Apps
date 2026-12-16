@@ -90,6 +90,9 @@ const isMonth = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 const istMillis = (day, hour, minute = 0) => Date.parse(`${day}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+05:30`);
 export const istDay = ms => new Date(ms + 19800000).toISOString().slice(0, 10);
 export const nextDay = day => new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+// The days from `back` days ago to `ahead` days from now, for `day in [...]` queries. Jobs are made
+// a month ahead, so the 5-minute checks must not read (and fill their limit with) future days.
+export const daysAround = (now, back, ahead) => Array.from({length: back + ahead + 1}, (_, i) => addDays(istDay(now), i - back));
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 // ISO weekday 1 (Mon) .. 7 (Sun), same numbering as monthly plans.
 export const weekday = day => { const d = new Date(day + 'T00:00:00Z').getUTCDay(); return d === 0 ? 7 : d; };
@@ -955,7 +958,7 @@ export async function sweepPayrollJobs(s) {
   await generatePayrollDay(s, today);
   await generatePayrollDay(s, nextDay(today));
   await generatePayrollMonth(s);
-  const open = await s.db.collection('orders').where('operatingModel', '==', 'payroll').where('status', 'in', ['planned', 'onTheWay', 'washing']).limit(500).get();
+  const open = await s.db.collection('orders').where('operatingModel', '==', 'payroll').where('status', 'in', ['planned', 'onTheWay', 'washing']).where('day', 'in', daysAround(s.now(), 6, 0)).limit(500).get();
   let late = 0, missed = 0;
   for (const d of open.docs) {
     const o = d.data();

@@ -31,7 +31,7 @@ import {AiPhotoConsentError} from './ai-photo-consent.mjs';
 import {CouponError} from './coupon-ledger.mjs';
 import {VertexVehicleAi,VehicleCareError} from './vehicle-care.mjs';
 import {MonthlyPlanError} from './monthly-plan.mjs';
-import {PayrollError} from './payroll.mjs';
+import {PayrollError,daysAround} from './payroll.mjs';
 import {GoogleAuth} from 'google-auth-library';
 
 initializeApp();
@@ -331,7 +331,7 @@ export const maintainBookings = onSchedule({ schedule: 'every 5 minutes', timeou
     catch(error) { logger.error('Scheduled payment reconciliation failed',{bookingId:doc.id,code:error.code??'provider'}); }
   }
   // 13 Nov (monthly plans): paid plan visits start looking for a Captain about a day ahead.
-  const scheduled = await db.collection('orders').where('status', '==', 'scheduled').limit(200).get();
+  const scheduled = await db.collection('orders').where('status', '==', 'scheduled').where('day', 'in', daysAround(now, 6, 2)).limit(200).get();
   for (const doc of scheduled.docs) {
     try { await backend.activatePlanVisit(doc.id); }
     catch (error) { logger.error('Plan visit activation failed', { bookingId: doc.id, code: error.code ?? 'internal' }); }
@@ -354,7 +354,7 @@ export const maintainBookings = onSchedule({ schedule: 'every 5 minutes', timeou
     if (doc.data().paymentExpiresAt.toMillis() < now)
       await backend.cancel({uid:doc.data().customerId},{orderId:doc.id},{paymentExpired:true});
   }
-  const stalled = await db.collection('orders').where('status', 'in', ['searching', 'onTheWay']).limit(200).get();
+  const stalled = await db.collection('orders').where('status', 'in', ['searching', 'onTheWay']).where('day', 'in', daysAround(now, 6, 0)).limit(200).get();
   for (const doc of stalled.docs) if ((doc.data().status==='searching' ? doc.data().lastSlotEnd??doc.data().slotEnd : doc.data().slotEnd).toMillis() < now) {
     const o = doc.data();
     try { await backend.checkBookingDeadline(doc.id); }

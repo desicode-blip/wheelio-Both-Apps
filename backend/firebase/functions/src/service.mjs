@@ -737,7 +737,7 @@ export class WashKrewService {
         const [held,leave]=o.captainId?await Promise.all([tx.get(this.db.doc(`captains/${o.captainId}`)),tx.get(this.db.doc(`payrollLeave/${o.captainId}_${o.day}`))]):[null,null];
         if(held?.exists&&payrollReady(held.data())&&!leave.exists){
           tx.update(ref,{...at,slotKey:null,status:'onTheWay',capacityReserved:false,bookedAt:Timestamp.fromMillis(this.now()),updatedAt:stamp()});
-          tx.update(held.ref,{activeJobCount:(held.data().activeJobCount??0)+1,updatedAt:stamp()});
+          // Already counted in this Captain's activeJobCount when the visit was planned on them.
           this.event(tx,ref,'planVisitActivated',{status:'onTheWay',captainId:o.captainId});
           return 'assigned';
         }
@@ -745,6 +745,7 @@ export class WashKrewService {
         const pick=o.autoAssign===false?null:await findPayrollCaptain(this,tx,ref.id,fresh);
         if(pick){
           const c=pick.data();
+          if(held?.exists)tx.update(held.ref,{activeJobCount:Math.max(0,(held.data().activeJobCount??1)-1),updatedAt:stamp()});
           tx.update(ref,{...at,slotKey:null,capacityReserved:false,bookedAt:Timestamp.fromMillis(this.now()),...assignmentFields(pick.id,c,'auto')});
           tx.update(pick.ref,{activeJobCount:(c.activeJobCount??0)+1,updatedAt:stamp()});
           this.event(tx,ref,'planVisitActivated',{status:'onTheWay',captainId:pick.id});
@@ -752,6 +753,7 @@ export class WashKrewService {
         }
       }
       // The planned Captain can't take it: it is offered like any booking (cleared in the write below).
+      const unheldCaptain=o.captainId?await tx.get(this.db.doc(`captains/${o.captainId}`)):null;
       const unheld=o.captainId?{captainId:null,captain:null,captainEmployment:FieldValue.delete()}:{};
       const [slots,captains]=await Promise.all([
         Promise.all(windows.map(w=>tx.get(this.db.doc(`slotCapacity/${capacityKey(o.societyId,o.day,w.startHour,o.paymentMode)}`)))),
@@ -769,6 +771,7 @@ export class WashKrewService {
       const selected={...w,slotKey:slots[i].id,slotStart:Timestamp.fromMillis(t.start),slotEnd:Timestamp.fromMillis(t.end)};
       const writeOffers=await this.prepareOffers(tx,ref.id,{...o,...selected,captainId:null},cfg);
       touchAreaLock(tx,lock);
+      if(unheldCaptain?.exists)tx.update(unheldCaptain.ref,{activeJobCount:Math.max(0,(unheldCaptain.data().activeJobCount??1)-1),updatedAt:stamp()});
       tx.update(ref,{...unheld,...selected,...(areaChoices?{capacityCaptainId:areaChoices[i]}:{}),status:'searching',capacityReserved:true,bookedAt:Timestamp.fromMillis(this.now()),updatedAt:stamp()});
       tx.set(slots[i].ref,{reserved:(slots[i].data()?.reserved??0)+1},{merge:true});
       this.event(tx,ref,'planVisitActivated',{status:'searching'});
@@ -1117,9 +1120,12 @@ export class WashKrewService {
       if(o.status!=='photosReady')fail('failed-precondition','The wash is not ready for approval.');
       if(automatic&&(!o.autoApproveAt||dateMillis(o.autoApproveAt)>this.now()))fail('failed-precondition','The review window has not ended.');
       const c=await tx.get(this.db.doc(`captains/${o.captainId}`));
+      const earned=(await tx.get(this.db.doc(`earnings/${orderId}`))).data();
       tx.update(ref,{status:'approved',approvalSource:automatic?'automatic':'customer',approvedAt:stamp(),updatedAt:stamp()});
       tx.update(c.ref,{completedWashes:(c.data()?.completedWashes??0)+1,activeJobCount:Math.max(0,(c.data()?.activeJobCount??1)-1),updatedAt:stamp()});
-      const payrollWash=isPayrollWash(o,c.data());
+      // Who is paid was settled when the wash was finished: switching the Captain between payroll
+      // and marketplace while the wash waits for approval never takes away (or adds) pay.
+      const payrollWash=isPayrollWash(o,null)||(earned?earned.payroll===true:isPayrollWash(o,c.data()));
       tx.set(this.db.doc(`earnings/${orderId}`),{captainId:o.captainId,orderId,paymentMode:o.paymentMode,amount:payrollWash?0:o.captainPayPaise,...(payrollWash?{payroll:true,paidTo:'company'}:{}),status:'approved',updatedAt:stamp()},{merge:true});
       this.event(tx,ref,automatic?'autoApproved':'customerApproved',{status:'approved'});
     });
