@@ -127,6 +127,8 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
   // hovers on it for a second, or for good with its "15-minute view" button.
   const MAX_SHOWN = 3;
   let plannerShown = null, plannerZoom = new Set(), plannerDragging = false, plannerDragIds = [];
+  // 16 Dec 2026 (Aman): one Captain's whole month ({captainId, month}), and its last load.
+  let plannerMonth = null, monthCache = null;
   // Each Captain's calendar remembers the minute at its top across refreshes.
   const plannerScroll = new Map();
   // 15 Dec 2026 (Aman: "slows down", "must sync with the Captain app"): the planner loads the day
@@ -145,7 +147,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     // 15 Dec 2026 (Aman: "not able to drag again"): a background refresh that lands while a job is
     // being dragged, or a details box is open, must not replace the board under the pointer.
     // It skips this round and the timer keeps running, so the next round picks the changes up.
-    if (!(quiet && plannerBusy())) drawPlanner(body, day);
+    if (!(quiet && plannerBusy())) { monthCache = null; drawPlanner(body, day); }
     startPlannerTimer(body);
   }
   const plannerBusy = () => plannerDragging || !!document.querySelector('.job.dragging') || modalOpen();
@@ -188,13 +190,22 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     // One move: save, then update this screen only. A failed save puts the job back.
     // If another drag already started, wait for it to end before putting the job back on screen.
     const redrawSoon = () => plannerDragging ? document.addEventListener('dragend', () => setTimeout(() => drawPlanner(body, day), 0), {once: true}) : drawPlanner(body, day);
-    const assign = async (job, captainId, minute) => {
+    // 16 Dec 2026 (Aman): a monthly job placed on a Captain fills every later wash day of that
+    // customer (same Captain and time) unless "only this day" is chosen in its details.
+    const assign = async (job, captainId, minute, {series = true} = {}) => {
       const before = {...job};
       const cap = day.captains.find(c => c.id === captainId);
-      Object.assign(job, {captainId, status: captainId ? 'onTheWay' : job.source === 'app' ? 'searching' : 'planned', plannedMinute: captainId ? minute : null, plannedHour: captainId && minute != null ? Math.floor(minute / 60) : null, planSeq: null});
+      const whole = series && !!captainId && !!job.recurring;
+      Object.assign(job, {captainId, status: captainId ? (job.status === 'scheduled' ? 'scheduled' : 'onTheWay') : job.source === 'app' ? (job.status === 'scheduled' ? 'scheduled' : 'searching') : 'planned', plannedMinute: captainId ? minute : null, plannedHour: captainId && minute != null ? Math.floor(minute / 60) : null, planSeq: null});
+      if (plannerMonth) monthOptimistic(job, before);
       drawPlanner(body, day);
-      try { await call('assignPayrollJob', {orderId: job.id, captainId: captainId || null, plannedMinute: captainId ? minute : null}); return true; }
-      catch (e) { Object.assign(job, before); redrawSoon(); message(e.message || 'Not saved.', true); return false; }
+      try {
+        const r = await call('assignPayrollJob', {orderId: job.id, captainId: captainId || null, plannedMinute: captainId ? minute : null, ...(whole ? {series: true} : {})});
+        if (whole && r?.series != null) message(`${job.customerName ?? 'Customer'} (${job.plate ?? ''}) is on ${cap?.name ?? 'the Captain'}'s calendar for ${r.series + 1} wash day${r.series ? 's' : ''}${r.skipped?.length ? `. Not on ${r.skipped.map(shortDay).join(', ')} (on leave or already started)` : ''}.`);
+        if (plannerMonth) { monthCache = null; if (!plannerDragging) drawPlanner(body, day); }
+        return true;
+      }
+      catch (e) { Object.assign(job, before); monthCache = null; redrawSoon(); message(e.message || 'Not saved.', true); return false; }
       finally { if (cap?.pendingSignIn && captainId) message(`Planned for ${cap.name}. They see it as soon as they sign in to the Captain app with their number.`); }
     };
     // 15 Dec 2026 (Aman): before planning, warn if the time is outside the customer's window or
@@ -220,7 +231,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     const planMany = async moves => {
       const issues = moves.flatMap(([job, captainId, minute]) => issuesFor(job, captainId, minute));
       if (issues.length && !(await confirmPlan(issues))) { drawPlanner(body, day); return false; }
-      for (const [job, captainId, minute] of moves) await assign(job, captainId, minute);
+      for (const [job, captainId, minute, opts] of moves) await assign(job, captainId, minute, opts);
       return true;
     };
     // Next free time in an hour for this Captain: 20 minutes per job, so the Captain's list keeps the order you dropped them in.
@@ -231,6 +242,8 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     const end = overview.settings.workdayEndHour ?? 23;
     const hoursList = []; for (let x = 5; x < end; x++) hoursList.push(x);
     const ids = e => (e.dataTransfer.getData('text/plain') || '').split(',').filter(Boolean);
+    // A job on today's board, or (in the month view) on another day of the month.
+    const findJob = id => day.jobs.find(j => j.id === id) ?? monthCache?.data?.jobs?.find(j => j.id === id);
     // Every column's "close the hover zoom and cancel its timer" (a drop anywhere, or a drag ending).
     const collapsers = [];
     const unzoom = () => { plannerDragging = false; for (const f of collapsers) f(); };
@@ -245,13 +258,13 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         const exact = minute != null && !!el.closest?.('.captain-col.zoom, .captain-col.hover-zoom');
         unzoom();
         if (!exact) minute = null;
-        const jobs = ids(e).map(id => day.jobs.find(j => j.id === id)).filter(Boolean);
+        const jobs = ids(e).map(findJob).filter(Boolean);
         // A group dropped on a 15-minute slot is laid out 15 minutes apart from there.
         await planMany(jobs.map((job, i) => [job, captainId, !captainId ? null : minute != null ? Math.min(minute + 15 * i, 1439) : nextMinute(captainId, hour ?? job.startHour)]));
       };
     };
     const card = job => {
-      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay', 'searching'].includes(job.status), at = plannedAt(job);
+      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay', 'searching', 'scheduled'].includes(job.status), at = plannedAt(job);
       const c = h('div', {className: 'job ' + status.cls, draggable: String(movable), dataset: {id: job.id}},
         h('strong', {}, `${job.captainId && at != null ? minuteLabel(at) + ' · ' : ''}${job.customerName} · ${job.plate}`),
         h('small', {}, `${job.societyName}${job.tower ? ' · ' + job.tower : ''}${job.parking ? ' · ' + job.parking : ''}`),
@@ -271,7 +284,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     };
     // A job on a Captain's calendar: compact, draggable again, and a click opens its details.
     const calCard = job => {
-      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay', 'searching'].includes(job.status), at = plannedAt(job) ?? job.startHour * 60;
+      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay', 'searching', 'scheduled'].includes(job.status), at = plannedAt(job) ?? job.startHour * 60;
       const c = h('div', {className: 'job ' + status.cls + (movable ? '' : ' locked'), draggable: movable ? 'true' : 'false', dataset: {id: job.id}, tabindex: '0', role: 'button',
         title: `${job.customerName} · ${job.plate} · ${minuteLabel(at)} · ${status.label}${movable ? ' · drag to move, click for details' : ' · already started, so it stays with this Captain'}`},
         h('strong', {}, job.customerName ?? 'Customer'),
@@ -285,7 +298,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     };
     // Details and a keyboard/phone way to move a job: Captain and exact time.
     const jobDetails = job => {
-      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay', 'searching'].includes(job.status), at = plannedAt(job);
+      const status = jobStatus(job), movable = !job.arrivedAt && ['planned', 'onTheWay', 'searching', 'scheduled'].includes(job.status), at = plannedAt(job);
       const who = h('select', {'aria-label': 'Captain', disabled: !movable},
         h('option', {value: ''}, job.source === 'app' ? 'Offer to marketplace Captains' : 'Not assigned'),
         day.captains.filter(x => canTake(x) || x.id === job.captainId).map(x => h('option', {value: x.id, selected: x.id === job.captainId}, capLabel(x))));
@@ -293,14 +306,17 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       const save = h('button', {className: 'primary', type: 'button', disabled: !movable, onclick: async () => {
         const [hh, mm] = time.value.split(':').map(Number), minute = hh * 60 + mm;
         closeModal();
-        await planMany([[job, who.value || null, who.value ? minute : null]]);
+        await planMany([[job, who.value || null, who.value ? minute : null, {series: !(onlyDay?.checked)}]]);
       }}, 'Save');
+      const onlyDay = job.recurring ? h('input', {type: 'checkbox', disabled: !movable}) : null;
       openModal({title: `${job.customerName ?? 'Customer'} · ${job.plate ?? ''}`, sub: status.label, body: h('div', {className: 'form job-details'},
         h('p', {}, `${job.societyName ?? ''}${job.tower ? ' · ' + job.tower : ''}${job.parking ? ' · ' + job.parking : ''}`),
         h('p', {}, `Customer window ${hourLabel(job.startHour)} to ${hourLabel(job.endHour)} · ${WASH_NAMES[job.washKind] ?? job.washKind}`),
         job.source === 'app' ? h('p', {}, `App booking${job.pricePaise != null ? ' · ₹' + Math.round(job.pricePaise / 100) + ' paid' : ''}${job.planVisit ? ' · monthly plan' : ''}`) : null,
         movable ? null : h('p', {className: 'muted'}, 'The Captain has started this job, so it can no longer be moved.'),
+        job.recurring ? h('p', {className: 'recurring-note'}, `↻ Monthly job${job.weekdays?.length ? ' · ' + job.weekdays.map(d => DOW[d - 1]).join(', ') : ''}. Saving moves every later visit this month to the same Captain and time.`) : null,
         h('label', {}, 'Captain', who), h('label', {}, 'Time', time),
+        onlyDay ? h('label', {className: 'check'}, onlyDay, h('span', {}, 'Only this day')) : null,
         h('div', {className: 'actions'}, h('button', {type: 'button', onclick: closeModal}, 'Close'), save))});
     };
     // Left side: customers still to plan, grouped by place so a whole basement can be dragged at once.
@@ -348,7 +364,8 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
           cap.pendingSignIn ? h('span', {className: 'status s-info', title: 'Added in admin. Jobs wait in the Captain app for their first sign-in.'}, 'Not signed in yet') : null,
           cap.paused ? h('span', {className: 'status s-wait'}, 'Paused') : null,
           h('small', {}, `${done}/${mine.length} done${levels.length ? ' · ' + levels.join(' → ') : cap.areaLabel ? ' · ' + cap.areaLabel : ''}`),
-          h('div', {className: 'captain-row'}, leave, zoomBtn), hint));
+          h('div', {className: 'captain-row'}, leave, zoomBtn,
+            h('button', {className: 'small', type: 'button', title: 'See this Captain\'s whole month', onclick: () => { plannerMonth = {captainId: cap.id, month: plannerDay.slice(0, 7)}; monthCache = null; redraw(); }}, '📅 Month')), hint));
       const firstJob = mine.map(j => plannedAt(j) ?? j.startHour * 60).sort((a, b) => a - b)[0];
       const lane = createLane({h, col, endMinute: end * 60, canDrop: canTake(cap), fixedZoom: fixed, ids,
         jobs: mine.map(j => ({job: j, start: Math.max(BASE_MINUTE, plannedAt(j) ?? j.startHour * 60)})),
@@ -368,6 +385,101 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       col._restore = lane.restore;
       return col;
     });
+    // ----- 16 Dec 2026 (Aman): one Captain's month -----
+    // Every day of the month with this Captain's jobs. Drag a customer from the list onto their
+    // day: a monthly customer fills all their wash days at once, in front of you. Drag a job back
+    // to the list to take that one day off. Click a job to change its Captain or time.
+    function monthOptimistic(job, before) {
+      const data = monthCache?.data; if (!data) return;
+      const mine = j => j.captainId === plannerMonth.captainId;
+      data.jobs = data.jobs.filter(j => j.id !== job.id);
+      if (mine(job)) data.jobs.push({...job});
+      // A monthly job placed here shows on its other wash days at once (the server confirms).
+      if (mine(job) && job.recurring && job.weekdays?.length && !before.captainId) {
+        for (const d of monthDays(data.month)) if (d > job.day && job.weekdays.includes(isoWeekday(d)) && !data.leaveDays.includes(d) && !data.jobs.some(j => j.day === d && j.plate === job.plate))
+          data.jobs.push({...job, id: `${job.id}~${d}`, day: d, pending: true});
+      }
+    }
+    function monthPane() {
+      const cap = day.captains.find(c => c.id === plannerMonth.captainId);
+      const [y, m] = plannerMonth.month.split('-').map(Number);
+      const label = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-IN', {month: 'long', year: 'numeric', timeZone: 'UTC'});
+      const go = n => { plannerMonth = {...plannerMonth, month: new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7)}; monthCache = null; redraw(); };
+      const pick = h('select', {'aria-label': 'Captain for the month view', onchange: () => { plannerMonth = {...plannerMonth, captainId: pick.value}; monthCache = null; redraw(); }},
+        day.captains.map(c => h('option', {value: c.id, selected: c.id === plannerMonth.captainId}, capLabel(c))));
+      const sum = h('small', {className: 'muted month-sum'}, '');
+      const grid = h('div', {className: 'month-grid', role: 'grid', 'aria-label': `${cap.name}, ${label}`});
+      const pane = h('div', {className: 'month-pane'},
+        h('div', {className: 'month-head'},
+          h('button', {className: 'small', type: 'button', onclick: () => { plannerMonth = null; redraw(); }}, '← Day view'), pick,
+          h('div', {className: 'month-nav'}, h('button', {className: 'small', type: 'button', 'aria-label': 'Previous month', onclick: () => go(-1)}, '‹'), h('strong', {}, label),
+            h('button', {className: 'small', type: 'button', 'aria-label': 'Next month', onclick: () => go(1)}, '›')), sum),
+        h('p', {className: 'muted'}, `Drag a customer onto their day. A monthly customer (↻) fills every wash day this month at the same time. Drag a job to the list to take that day off. Click a job to change it.`),
+        grid);
+      const key = `${plannerMonth.captainId}|${plannerMonth.month}`;
+      const render = data => {
+        put(grid);
+        const today = todayIST(), leave = new Set(data.leaveDays);
+        sum.textContent = `${data.jobs.filter(j => !j.pending).length} job${data.jobs.length === 1 ? '' : 's'} this month${leave.size ? ` · ${leave.size} leave day${leave.size === 1 ? '' : 's'}` : ''}`;
+        for (const d of DOW) grid.append(h('div', {className: 'month-dow'}, d));
+        const days = monthDays(data.month), lead = isoWeekday(days[0]) - 1;
+        for (let i = 0; i < lead; i++) grid.append(h('div', {className: 'month-cell blank'}));
+        const cells = [];
+        let fillTimer = null;
+        for (const iso of days) {
+          const jobs = data.jobs.filter(j => j.day === iso).sort((a, b) => (plannedAt(a) ?? a.startHour * 60) - (plannedAt(b) ?? b.startHour * 60));
+          const cell = h('div', {className: 'month-cell' + (iso === today ? ' today' : '') + (iso === plannerDay ? ' selected' : '') + (leave.has(iso) ? ' leave' : '') + (iso < today ? ' past' : ''), dataset: {day: iso}},
+            h('div', {className: 'month-date'},
+              h('button', {className: 'link', type: 'button', title: 'Open this day', onclick: () => { plannerDay = iso; plannerMonth = null; planner(body); }}, String(Number(iso.slice(8)))),
+              leave.has(iso) ? h('span', {className: 'status s-wait'}, 'Leave') : jobs.length ? h('small', {className: 'muted'}, `${jobs.length}`) : null),
+            jobs.map(j => {
+              const st = jobStatus(j), movable = !j.pending && !j.arrivedAt && ['planned', 'onTheWay', 'searching', 'scheduled'].includes(j.status);
+              const chip = h('div', {className: `mchip ${st.cls}${j.recurring ? ' recurring' : ''}${j.pending ? ' pending' : ''}${movable ? '' : ' locked'}`, draggable: movable ? 'true' : 'false', tabindex: '0', role: 'button',
+                title: `${j.customerName} · ${j.plate} · ${minuteLabel(plannedAt(j) ?? j.startHour * 60)} · ${st.label}${j.recurring ? ' · monthly' : ''}`},
+                h('b', {}, minuteLabel(plannedAt(j) ?? j.startHour * 60).replace(':00', '')), ' ', j.customerName ?? 'Customer', j.recurring ? h('span', {className: 'rec', 'aria-label': 'monthly'}, ' ↻') : null);
+              chip.ondragstart = e => { e.stopPropagation(); plannerDragging = true; plannerDragIds = [j.id]; chip.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', j.id); };
+              chip.ondragend = () => { chip.classList.remove('dragging'); clearFill(); unzoom(); };
+              if (!j.pending) { chip.onclick = () => jobDetails(j); chip.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jobDetails(j); } }; }
+              return chip;
+            }));
+          cell.ondragover = e => { e.preventDefault(); clearTimeout(fillTimer); showFill(); for (const c of cells) if (c !== cell) c.classList.remove('over'); cell.classList.add('over'); };
+          cell.ondragleave = () => cell.classList.remove('over');
+          cell.ondrop = async e => {
+            e.preventDefault(); cell.classList.remove('over'); clearFill();
+            const moves = [];
+            for (const job of ids(e).map(findJob).filter(Boolean)) {
+              if (job.day !== iso) { message(`${job.customerName ?? 'This customer'} is booked for ${shortDay(job.day)}. Drop it on that day.`, true); continue; }
+              if (job.captainId === plannerMonth.captainId) continue;
+              moves.push([job, plannerMonth.captainId, plannedAt(job) ?? (job.day === plannerDay ? nextMinute(plannerMonth.captainId, job.startHour, job.id) : job.startHour * 60)]);
+            }
+            plannerDragging = false;
+            if (moves.length) await planMany(moves);
+          };
+          cells.push(cell); grid.append(cell);
+        }
+        // While a monthly job is dragged, its wash days light up: that is where it will land.
+        let filled = false;
+        function showFill() {
+          if (filled) return; filled = true;
+          const job = findJob(plannerDragIds[0]);
+          if (!job?.recurring || !job.weekdays?.length) return;
+          for (const c of cells) if (c.dataset.day >= job.day && job.weekdays.includes(isoWeekday(c.dataset.day))) c.classList.add('will-fill');
+        }
+        function clearFill() { filled = false; for (const c of cells) c.classList.remove('will-fill', 'over'); }
+        // Chromium often gives no relatedTarget on dragleave, so wait a moment: a dragover inside cancels it.
+        grid.ondragleave = e => { if (e.relatedTarget && grid.contains(e.relatedTarget)) return; clearTimeout(fillTimer); fillTimer = setTimeout(clearFill, 150); };
+      };
+      if (monthCache?.key === key && monthCache.data) render(monthCache.data);
+      else {
+        put(grid, h('div', {className: 'loader'}, h('span', {className: 'spin'}), h('span', {}, 'Loading the month…')));
+        const want = key;
+        call('getCaptainMonth', {captainId: plannerMonth.captainId, month: plannerMonth.month}).then(data => {
+          monthCache = {key: want, data};
+          if (plannerMonth && `${plannerMonth.captainId}|${plannerMonth.month}` === want && grid.isConnected) render(data);
+        }).catch(e => { if (grid.isConnected) put(grid, h('p', {className: 'error'}, e.message || 'The month could not be loaded.')); });
+      }
+      return pane;
+    }
     put(body,
       h('div', {className: 'tools planner-tools'}, prev, date, next, who, paging,
         h('button', {className: 'primary', onclick: () => smart(false), title: 'Groups jobs by society and parking level (deepest basement first) so each Captain walks less'}, '✨ Smart plan'),
@@ -375,11 +487,15 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         h('button', {onclick: () => planner(body), title: 'Load the latest from the Captain app'}, '↻ Refresh')),
       h('p', {className: 'muted'}, (plannerCaptain ? `Drag customers, or a whole group, onto ${target?.name ?? 'this Captain'}'s day.` : 'Drag customers onto a Captain. Smart plan groups each basement level together.') + ' The Captain app shows the same order and times. This page updates every 30 seconds.'),
       day.captains.length ? null : h('p', {className: 'notice'}, 'No payroll Captains yet. Add one with + Add Captain (choose Payroll).'),
-      h('div', {className: 'planner'}, unassigned, h('div', {className: 'calendars', style: `--cols:${Math.max(1, columns.length)}`}, columns)));
+      h('div', {className: 'planner'}, unassigned, plannerMonth && day.captains.some(c => c.id === plannerMonth.captainId) ? monthPane() : h('div', {className: 'calendars', style: `--cols:${Math.max(1, columns.length)}`}, columns)));
     for (const col of columns) col._restore?.();
   }
 
   const shift = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+  const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const isoWeekday = d => { const w = new Date(d + 'T00:00:00Z').getUTCDay(); return w === 0 ? 7 : w; };
+  const shortDay = d => `${DOW[isoWeekday(d) - 1]} ${Number(d.slice(8))} ${new Date(d + 'T00:00:00Z').toLocaleString('en-IN', {month: 'short', timeZone: 'UTC'})}`;
+  const monthDays = month => { const [y, m] = month.split('-').map(Number), n = new Date(Date.UTC(y, m, 0)).getUTCDate(); return Array.from({length: n}, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`); };
   function jobStatus(j) {
     if (j.finishedAt || ['photosReady', 'approved'].includes(j.status)) return {label: 'Done', cls: 'done'};
     if (j.status === 'missed') return {label: 'Missed, moved to next day', cls: 'missed'};

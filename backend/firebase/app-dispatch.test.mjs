@@ -171,13 +171,37 @@ test('every visit of a paid monthly plan goes to the payroll Captain',async()=>{
   const first=await order(id);
   assert.equal(first.planVisit,1);assert.equal(first.captainId,'team1');assert.equal(first.captainEmployment,'payroll');
   const visits=(await db.collection('orders').where('planId','==',id).get()).docs.filter(d=>d.id!==id).sort((a,b)=>a.data().planVisit-b.data().planVisit);
-  assert.equal(visits[0].data().status,'scheduled');
+  // 16 Dec 2026 (Aman): the whole month is on the Captain's calendar at once; later visits wait
+  // as scheduled, already planned on team1, and open straight on team1 when their day comes.
+  for(const v of visits){assert.equal(v.data().status,'scheduled');assert.equal(v.data().captainId,'team1');assert.equal(v.data().captainEmployment,'payroll');}
   clock=Date.parse('2026-11-07T21:00:00+05:30');
-  assert.equal(await service.activatePlanVisit(visits[0].id),'searching');
-  await service.dispatch(visits[0].id);
+  assert.equal(await service.activatePlanVisit(visits[0].id),'assigned');
   const o=await order(visits[0].id);
   assert.equal(o.captainId,'team1');assert.equal(o.status,'onTheWay');assert.equal(o.captainEmployment,'payroll');
   assert.equal((await offers(visits[0].id)).filter(f=>f.status==='pending').length,0,'no marketplace Captain is rung');
+  // If the planned Captain is on leave that day, another payroll Captain or the marketplace takes it.
+  await db.doc('payrollLeave/team1_2026-11-15').set({captainId:'team1',day:'2026-11-15'});
+  clock=Date.parse('2026-11-14T21:00:00+05:30');
+  assert.equal(await service.activatePlanVisit(visits[1].id),'searching');
+  const v2=await order(visits[1].id);
+  assert.equal(v2.captainId,null);assert.ok((await offers(visits[1].id)).some(f=>f.status==='pending'),'offered to marketplace Captains');
+});
+
+test('16 Dec: a job finished after the admin switches the Captain to payroll pays the Captain nothing',async()=>{
+  await db.doc('captains/team1').update({employment:'marketplace',online:true});
+  const id=await book('switch');
+  let o=await order(id);
+  const claimer=o.captainId??(await offers(id)).find(f=>f.status==='pending')?.captainId;
+  if(!o.captainId)await service.claim(auth(claimer),{orderId:id});
+  o=await order(id);assert.equal(o.captainEmployment==='payroll',false,'taken as a marketplace job');
+  await service.setCaptainEmployment(admin(),{captainId:o.captainId,employment:'payroll'});
+  assert.equal((await order(id)).captainEmployment,'payroll','open jobs follow the switch at once');
+  clock=Date.parse('2026-11-01T08:05:00+05:30');
+  const d={orderId:id},me=auth(o.captainId);
+  await service.progress(me,{...d,action:'arrived'});
+  for(let side=0;side<4;side++)await service.evidenceUploaded(me,{...d,stage:'before',side});await service.progress(me,{...d,action:'start'});
+  for(let side=0;side<4;side++)await service.evidenceUploaded(me,{...d,stage:'after',side});await service.progress(me,{...d,action:'finish'});
+  const e=(await db.doc('earnings/'+id).get()).data();assert.equal(e.amount,0);assert.equal(e.paidTo,'company');
 });
 
 test('planner area check: societies, named places, nearby mapped places and the Captain\'s own map area',async()=>{

@@ -128,6 +128,7 @@ export const listPayrollBills = callable('listPayrollBills');
 export const recordPayrollPayment = callable('recordPayrollPayment');
 export const markPayrollReminder = callable('markPayrollReminder');
 export const getPayrollDay = callable('getPayrollDay');
+export const getCaptainMonth = callable('getCaptainMonth');
 export const assignPayrollJob = callable('assignPayrollJob');
 export const setPayrollLeave = callable('setPayrollLeave');
 export const payrollCantDo = callable('payrollCantDo');

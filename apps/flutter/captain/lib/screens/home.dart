@@ -331,7 +331,10 @@ class _CaptainHomeState extends State<CaptainHome> {
                           children: [
                             WText(store.t('Today', 'आज', 'ఈరోజు'), WType.body),
                             const SizedBox(height: 10),
-                            WText(Fmt.rupees(store.online || store.jobsToday > 0 ? store.earnedToday : 0), WType.hugeMoney, mono: true),
+                            // 16 Dec 2026 (Aman): a payroll Captain is on salary, so the day shows jobs done, not rupees.
+                            store.payrollCaptain
+                                ? WText(store.t('${store.jobsToday} done', '${store.jobsToday} पूरे', '${store.jobsToday} పూర్తి'), WType.hugeMoney, mono: true)
+                                : WText(Fmt.rupees(store.online || store.jobsToday > 0 ? store.earnedToday : 0), WType.hugeMoney, mono: true),
                             const SizedBox(height: 10),
                             Row(
                               children: [
@@ -352,8 +355,10 @@ class _CaptainHomeState extends State<CaptainHome> {
                           decoration: outlinedDecoration(radius: 16),
                           child: Row(
                             children: [
-                              _miniStat(WIcon.rupee, Fmt.rupees(store.earnedToday), store.t('Today', 'आज', 'ఈరోజు')),
-                              Container(width: 1, height: 30, color: WColor.divider),
+                              if (!store.payrollCaptain) ...[
+                                _miniStat(WIcon.rupee, Fmt.rupees(store.earnedToday), store.t('Today', 'आज', 'ఈరోజు')),
+                                Container(width: 1, height: 30, color: WColor.divider),
+                              ],
                               _miniStat(WIcon.check, store.isLive&&store.jobLimit==0?'${store.jobsToday}':'${store.jobsToday}/${store.jobLimit}', store.t('Jobs', 'काम', 'పనులు')),
                               Container(width: 1, height: 30, color: WColor.divider),
                               _miniStat(WIcon.star, store.rating.toStringAsFixed(1), store.t('Rating', 'रेटिंग', 'రేటింగ్')),
@@ -795,7 +800,7 @@ class _DayPlanState extends State<DayPlan> {
                     const SizedBox(width: 6),
                     Expanded(child: WText(j.society, WType.title, size: 16, maxLines: 1, color: done ? WColor.secondary : WColor.heading)),
                     if (j.extras.monthly && !done) ...[const RecurringTag(), const SizedBox(width: 8)],
-                    WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: done ? WColor.secondary : WColor.heading),
+                    if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: done ? WColor.secondary : WColor.heading),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -843,7 +848,7 @@ class _DayPlanState extends State<DayPlan> {
         children: [
           Row(children: [
             Expanded(child: WText(j.society, WType.title, size: 16, maxLines: 1, color: WColor.muted, decoration: strike)),
-            WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: WColor.muted, decoration: strike),
+            if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.title, size: 16, mono: true, color: WColor.muted, decoration: strike),
           ]),
           const SizedBox(height: 6),
           Row(children: [
@@ -1139,7 +1144,7 @@ class _DoneJobSheet extends StatelessWidget {
                 ],
               ),
             ),
-            WText(Fmt.rupees(job.pay), WType.section, weight: semibold, mono: true),
+            if (!context.store.payrollCaptain) WText(Fmt.rupees(job.pay), WType.section, weight: semibold, mono: true),
           ],
         ),
         const SizedBox(height: 14),
@@ -1952,7 +1957,7 @@ class JobsTab extends StatelessWidget {
                       ],
                     ),
                   ),
-                  WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
+                  if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
                 ],
               ),
             ),
@@ -1984,7 +1989,7 @@ class JobsTab extends StatelessWidget {
                         if (store.v2Features) ...[const SizedBox(height: 6), j.extras.monthly ? const RecurringTag() : const OneTimeTag()],
                       ]),
                     ),
-                    WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
+                    if (!context.store.payrollCaptain) WText(Fmt.rupees(j.pay), WType.section, weight: semibold, mono: true),
                   ],
                 ),
               ),

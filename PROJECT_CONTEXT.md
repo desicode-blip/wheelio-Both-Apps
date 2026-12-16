@@ -109,3 +109,20 @@ files (`context/01-PROJECT-CONTEXT.md`, `02-SYSTEM-DESIGN.md`, `03-JOURNEYS.md`)
   Firebase download token (no signBlob on the Functions account); card inline on the job's wash
   screens only. Late penalties LOCKED (`config/operations.latePenalties`, `LATE_PENALTIES_LOCKED`).
   Captain 1.0.13 (18). Commits `cbdaddf`, `5dd265b`. Ajay notes: `docs/AJAY-CHANGES-2026-12-15.md`.
+
+### 16 Dec 2026 (launch day): payroll Captain money, read-only phone, monthly series, month view
+- Aman (8:28 AM IST) asked for these changes:
+  - the Captain phone number can't be changed in the app ("Call WashKrew")
+  - a payroll Captain's job money goes to WashKrew, and the Captain app shows "Job done successfully!" with no rupees or payout UPI, switching instantly with the admin's employment switch
+  - a monthly job placed on a Captain fills every wash day for the month
+  - the admin can see one Captain's month, with drag and drop
+- Server changes:
+  - `isPayrollWash` (earnings follow the Captain's current employment)
+  - `seriesKey`/`assignSeries` (`assignPayrollJob` `series: true`)
+  - admin customers' jobs are made 30 days ahead (`generatePayrollMonth`) with a regular Captain per car
+  - app monthly plans pre-plan their visits on the payroll Captain (`dispatch`, `activatePlanVisit`)
+  - new callable `getCaptainMonth`
+- Admin: "📅 Month" on each planner column.
+- Captain app 1.0.14 (19). The Customer app is unchanged.
+- Ajay notes: `docs/AJAY-CHANGES-2026-12-16.md`.
+- Tests: backend 342/342; admin DOM and browser tests pass.

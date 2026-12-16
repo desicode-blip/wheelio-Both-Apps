@@ -298,12 +298,14 @@ function welcome(tx, s, uid, record, reviewId) {
 export async function readInviteLink(tx, s, {role, invite}) {
   if (role !== 'captain' || !invite?.exists || !invite.data().captainId) return null;
   const tempId = invite.data().captainId, tempRef = s.db.doc(`captains/${tempId}`);
-  const [temp, reviews, jobs, leave] = await Promise.all([
+  const [temp, reviews, jobs, leave, regulars] = await Promise.all([
     tx.get(tempRef), tx.get(tempRef.collection('applicationReviews')),
     tx.get(s.db.collection('orders').where('captainId', '==', tempId).limit(400)),
     tx.get(s.db.collection('payrollLeave').where('captainId', '==', tempId).limit(100)),
+    // 16 Dec 2026: customers whose monthly jobs are planned on this Captain.
+    tx.get(s.db.collection('payrollCustomers').where('regularCaptains', 'array-contains', tempId).limit(200)),
   ]);
-  return {tempId, temp, reviews, jobs, leave};
+  return {tempId, temp, reviews, jobs, leave, regulars};
 }
 export function applyInvite(tx, s, {uid, role, invite, captainExists, existingCaptain, cfg, link}) {
   if (!invite?.exists) return '';
@@ -321,6 +323,10 @@ export function applyInvite(tx, s, {uid, role, invite, captainExists, existingCa
       tx.update(j.ref, {captainId: uid, ...(o.captain ? {captain: {...o.captain, id: uid}} : {}), updatedAt: stamp()});
     }
     for (const l of link.leave.docs) { tx.set(s.db.doc(`payrollLeave/${uid}_${l.data().day}`), {...l.data(), captainId: uid}); tx.delete(l.ref); }
+    for (const c of link.regulars?.docs ?? []) {
+      const regular = Object.fromEntries(Object.entries(c.data().regular ?? {}).map(([k, r]) => [k, r.captainId === link.tempId ? {...r, captainId: uid} : r]));
+      tx.update(c.ref, {regular, regularCaptains: (c.data().regularCaptains ?? []).map(x => x === link.tempId ? uid : x), updatedAt: stamp()});
+    }
     tx.delete(link.temp.ref);
     welcome(tx, s, uid, record, randomUUID());
   } else if (role === 'captain' && !captainExists && v.captain) {

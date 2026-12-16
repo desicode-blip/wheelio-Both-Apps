@@ -11,7 +11,7 @@ export const interactiveWarmMinimum = 0;
 // cold start takes about a second instead of several. No instance is kept warm (no idle cost);
 // at most 2 run at once per function, which keeps the regional CPU quota small.
 export const fastMethods = new Set(['getAdminHome', 'listAdminCustomers', 'getAdminCustomer', 'listCaptainDirectory', 'getCaptainApplication', 'listCaptainApplications',
-  'getPayrollOverview', 'getPayrollDay', 'assignPayrollJob', 'smartPlanPayrollDay', 'listPayrollCustomers', 'savePayrollCustomer', 'listPayrollBills', 'recordPayrollPayment',
+  'getPayrollOverview', 'getPayrollDay', 'getCaptainMonth', 'assignPayrollJob', 'smartPlanPayrollDay', 'listPayrollCustomers', 'savePayrollCustomer', 'listPayrollBills', 'recordPayrollPayment',
   'listPayrollAlerts', 'setPayrollLeave', 'createAdminCaptain', 'createAdminCustomer', 'setCaptainAccess', 'setCaptainEmployment', 'getAreaPricing', 'register', 'progress', 'payrollCantDo', 'payrollPhotoLink']);
 export function callableRuntime(method, emulator = process.env.FUNCTIONS_EMULATOR === 'true', minimum = interactiveWarmMinimum) {
   if (minimum !== 0 && minimum !== 1) throw new Error('Interactive warming must be zero or one.');

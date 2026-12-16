@@ -691,6 +691,9 @@ class JobDoneScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.store, router = context.router;
     final pay = store.current.pay;
+    // 16 Dec 2026 (Aman): a payroll Captain (or a job the team planned) is on salary: the screen
+    // says the job is done, with no money. Changes at once when the admin flips the switch.
+    final salaried = store.payrollCaptain || CaptainStore.isTeamJob(store.liveOrders[store.current.id] ?? const {});
     return WScreen(
       gutter: WSpace.gutterCaptain,
       header: const SizedBox(height: 40),
@@ -710,15 +713,17 @@ class JobDoneScreen extends StatelessWidget {
         const SizedBox(height: 50),
         Center(child: WStateCircle(late ? WIcon.clock : WIcon.sparkle, tone: late ? Tone.wait : Tone.ok, size: 112)),
         const SizedBox(height: 12),
-        WText(late ? store.t('Done, 12 min late', 'हो गया, 12 मिनट लेट', 'పూర్తైంది, 12 నిమిషాలు ఆలస్యం') : store.t('Shine done!', 'चमक गई!', 'మెరిసింది!'), WType.section, weight: semibold, size: 24, align: TextAlign.center),
+        WText(salaried ? store.t('Job done successfully!', 'काम सफलतापूर्वक पूरा!', 'పని విజయవంతంగా పూర్తైంది!') : late ? store.t('Done, 12 min late', 'हो गया, 12 मिनट लेट', 'పూర్తైంది, 12 నిమిషాలు ఆలస్యం') : store.t('Shine done!', 'चमक गई!', 'మెరిసింది!'), WType.section, weight: semibold, size: 24, align: TextAlign.center),
         const SizedBox(height: 12),
         WBody(
-          late ? store.t('Try to start earlier next time.', 'अगली बार जल्दी शुरू करें।', 'తదుపరిసారి ముందుగా మొదలుపెట్టండి.') : store.isLive ? store.t('Owner checks the photos. Payouts are confirmed separately.', 'मालिक फ़ोटो देखेंगे। भुगतान की पुष्टि अलग से होगी।', 'యజమాని ఫోటోలు చూస్తారు. చెల్లింపు వేరుగా నిర్ధారిస్తారు.') : store.t('Owner checks the photos. Money comes tonight before 12.', 'मालिक फ़ोटो देखेंगे। पैसे आज रात 12 बजे से पहले आएंगे।', 'యజమాని ఫోటోలు చూస్తారు. డబ్బు ఈ రాత్రి 12 లోపు వస్తుంది.'),
+          salaried ? store.t('Great work. The photos are saved for the customer and the WashKrew team.', 'बहुत बढ़िया। फ़ोटो ग्राहक और WashKrew टीम के लिए सेव हो गईं।', 'చాలా బాగుంది. ఫోటోలు కస్టమర్ మరియు WashKrew టీమ్ కోసం సేవ్ అయ్యాయి.') : late ? store.t('Try to start earlier next time.', 'अगली बार जल्दी शुरू करें।', 'తదుపరిసారి ముందుగా మొదలుపెట్టండి.') : store.isLive ? store.t('Owner checks the photos. Payouts are confirmed separately.', 'मालिक फ़ोटो देखेंगे। भुगतान की पुष्टि अलग से होगी।', 'యజమాని ఫోటోలు చూస్తారు. చెల్లింపు వేరుగా నిర్ధారిస్తారు.') : store.t('Owner checks the photos. Money comes tonight before 12.', 'मालिक फ़ोटो देखेंगे। पैसे आज रात 12 बजे से पहले आएंगे।', 'యజమాని ఫోటోలు చూస్తారు. డబ్బు ఈ రాత్రి 12 లోపు వస్తుంది.'),
           center: true,
         ),
         const SizedBox(height: 26),
         WhatsAppPhotoCard(orderId: store.current.id, stage: 'after'),
-        if (late)
+        if (salaried)
+          const SizedBox.shrink()
+        else if (late)
           WKeyValueCard(rows: [
             (store.t('Pay', 'कमाई', 'చెల్లింపు'), Fmt.rupees(pay)),
             (store.t('Late 12 min', '12 मिनट लेट', '12 నిమిషాల ఆలస్యం'), '−₹12'),

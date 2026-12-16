@@ -9,6 +9,7 @@ import 'package:washkrew_firebase/washkrew_firebase.dart';
 
 import '../data/store.dart';
 import 'parts.dart';
+import '../features/payroll_mode.dart';
 import 'welcome.dart';
 
 // MARK: W40 Money
@@ -455,8 +456,11 @@ class MeTab extends StatelessWidget {
               WListRow(icon: store.notificationsOn ? WIcon.bell : WIcon.bellSlash, title: store.t('Notifications', 'सूचनाएं', 'నోటిఫికేషన్లు'), subtitle: notifSubtitle, onTap: () => router.go(N.notificationSettings)),
             ],
             if (store.signedUp) ...[
+              // 16 Dec 2026 (Aman): a payroll Captain is paid salary by the team, so no payout UPI here.
+              if (!store.payrollCaptain) ...[
               const WDivider(inset: 54),
               WListRow(icon: WIcon.rupee, title: store.t('Payout UPI', 'पेमेंट UPI', 'చెల్లింపు UPI'), subtitle: store.upi, onTap: () => router.go(N.editUPI)),
+              ],
               const WDivider(inset: 54),
               WListRow(icon: WIcon.star, title: store.t('My level', 'मेरा लेवल', 'నా స్థాయి'), subtitle: store.levelSummary, onTap: () => router.go(N.level)),
             ],

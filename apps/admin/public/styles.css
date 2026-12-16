@@ -357,3 +357,32 @@ a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);fo
 .want-chip.up{top:6px}.want-chip.down{bottom:6px}
 .job-details p{margin:0 0 8px}.job-details .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 @media(prefers-reduced-motion:reduce){.quarter-line{transition:none}}
+/* 16 Dec 2026 (Aman): one Captain's month on the Day planner. */
+.month-pane{min-width:0}
+.month-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:6px}
+.month-head select{max-width:240px}
+.month-nav{display:flex;align-items:center;gap:6px}.month-nav strong{min-width:140px;text-align:center}
+.month-sum{margin-left:auto}
+.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.month-dow{font-size:12px;font-weight:600;color:#5e7087;text-transform:uppercase;letter-spacing:.04em;padding:0 4px}
+.month-cell{min-height:104px;border:1px solid var(--line,#dce2e9);border-radius:10px;background:#fff;padding:6px;display:flex;flex-direction:column;gap:4px;transition:background .15s,border-color .15s}
+.month-cell.blank{background:transparent;border-style:dashed;opacity:.4}
+.month-cell.past{background:#f6f9fd}
+.month-cell.today{border-color:#3160ff;box-shadow:inset 0 0 0 1px #3160ff}
+.month-cell.selected .month-date .link{background:#3160ff;color:#fff}
+.month-cell.leave{background:#fff4e0}
+.month-cell.will-fill{background:#e6f8ef;border-color:#4bd08c}
+.month-cell.over{outline:2px solid #3160ff;outline-offset:-2px;background:#eaf0ff}
+.month-date{display:flex;align-items:center;justify-content:space-between}
+.month-date .link{border:0;background:transparent;font-weight:600;font-size:13px;border-radius:999px;min-width:26px;height:26px;padding:0 6px;cursor:pointer;color:#172231}
+.month-date .link:hover{background:#eaf0ff}
+.mchip{font-size:12px;line-height:1.3;padding:3px 6px;border-radius:6px;background:#eaf0ff;border-left:3px solid #3160ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:grab;user-select:none}
+.mchip b{font-weight:600}
+.mchip.recurring{background:#fff3d1;border-left-color:#c08a12}
+.mchip .rec{color:#7a5300;font-weight:700}
+.mchip.done{background:#e6f8ef;border-left-color:#4bd08c}
+.mchip.locked{cursor:default}
+.mchip.pending{opacity:.55;border-left-style:dashed;cursor:default}
+.mchip.dragging{opacity:.4}
+.recurring-note{background:#fff3d1;border-radius:8px;padding:8px 10px;color:#5c3800}
+@media(max-width:900px){.month-grid{grid-template-columns:repeat(7,minmax(70px,1fr));overflow-x:auto}}

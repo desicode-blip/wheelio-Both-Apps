@@ -174,3 +174,68 @@ test('evening move in one drag, again, then back to the list, refresh mid-drag',
     if (process.env.SHOT3) await p.screenshot({path: process.env.SHOT3});
   } finally { await browser.close(); server.close(); }
 });
+
+// 16 Dec 2026 (Aman): one Captain's month. Dragging a monthly customer onto their day fills all
+// their wash days on that Captain's month at once (series), and a day can be dragged back off.
+const monthPage = `<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body><main style="padding:16px"><section id="payroll-workspace"></section></main>
+<script type="module">
+import {initPayroll} from './payroll-admin.mjs';
+const iso=d=>d.toISOString().slice(0,10), today=iso(new Date(Date.now()+19800000)), wd=d=>{const w=new Date(d+'T00:00:00Z').getUTCDay();return w===0?7:w;};
+const days=[wd(today),(wd(today)+1)%7+1,(wd(today)+3)%7+1];
+const caps=[{id:'capA',name:'Captain A'},{id:'capB',name:'Captain B'}];
+const jobs=[];
+for(let i=0;i<=30;i++){const d=iso(new Date(Date.parse(today+'T00:00:00Z')+i*86400000));if(days.includes(wd(d)))jobs.push({id:'r_'+d,day:d,status:'planned',captainId:null,customerName:'Ravi',plate:'A1',societyName:'PHF',startHour:7,endHour:9,washKind:'wetOutside',recurring:true,weekdays:days,coveredBy:['capA','capB']});}
+window.calls=[];window.today=today;window.days=days;
+const call=async(n,d)=>{window.calls.push({n,d});
+  if(n==='getPayrollDay')return {day:d.day,captains:caps,jobs:jobs.filter(j=>j.day===d.day).map(j=>({...j}))};
+  if(n==='getCaptainMonth')return {month:d.month,captain:caps.find(c=>c.id===d.captainId),leaveDays:[],jobs:jobs.filter(j=>j.captainId===d.captainId&&j.day.startsWith(d.month)).map(j=>({...j}))};
+  if(n==='assignPayrollJob'){const j=jobs.find(x=>x.id===d.orderId);const set=x=>Object.assign(x,{captainId:d.captainId,plannedMinute:d.plannedMinute,status:d.captainId?'onTheWay':'planned'});set(j);let n2=0;if(d.series)for(const x of jobs)if(x.day>j.day){set(x);n2++;}return {ok:true,...(d.series?{series:n2,skipped:[]}:{})};}
+  return n==='getPayrollOverview'?{model:'payroll',features:{},societies:[],settings:{workdayEndHour:23},captains:[]}:n==='listPayrollAlerts'?{alerts:[]}:{ok:true};};
+window.portal=initPayroll({call,message:m=>{window.lastMessage=m;},root:document.getElementById('payroll-workspace')});
+await window.portal.show();window.ready=true;
+</script></body></html>`;
+test('month view: a monthly customer dropped on their day fills every wash day; one day can come off', async () => {
+  const server = createServer(async (req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/month.html') { res.setHeader('content-type', 'text/html'); return res.end(monthPage); }
+    try { const body = await readFile(new URL('.' + path, root)); res.setHeader('content-type', path.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(body); }
+    catch { res.statusCode = 404; res.end(); }
+  }).listen(0);
+  const {chromium} = createRequire(import.meta.url)('playwright');
+  const browser = await chromium.launch();
+  try {
+    const p = await browser.newPage({viewport: {width: 1512, height: 900}});
+    await p.goto(`http://127.0.0.1:${server.address().port}/month.html`);
+    await p.waitForFunction(() => window.ready && document.querySelector('.captain-col'));
+    const today = await p.evaluate(() => window.today);
+    await p.locator('.captain-col[data-captain="capA"] button', {hasText: 'Month'}).click();
+    await p.waitForSelector('.month-cell[data-day]');
+    assert.equal(await p.locator('.mchip').count(), 0, 'nothing planned yet');
+    const src = await p.locator('.unassigned .job').first().boundingBox();
+    const cell = await p.locator(`.month-cell[data-day="${today}"]`).boundingBox();
+    await p.mouse.move(src.x + 30, src.y + 15); await p.mouse.down();
+    await p.mouse.move(cell.x + cell.width / 2, cell.y + cell.height / 2, {steps: 10});
+    await p.mouse.move(cell.x + cell.width / 2 + 3, cell.y + cell.height / 2 + 2);
+    assert.ok(await p.locator('.month-cell.will-fill').count() >= 3, 'the wash days light up while dragging');
+    if (process.env.SHOT5) await p.screenshot({path: process.env.SHOT5});
+    await p.mouse.up();
+    await p.waitForFunction(() => window.calls.some(c => c.n === 'assignPayrollJob'));
+    const save = await p.evaluate(() => window.calls.find(c => c.n === 'assignPayrollJob').d);
+    assert.equal(save.captainId, 'capA'); assert.equal(save.series, true); assert.equal(save.orderId, 'r_' + today);
+    await p.waitForFunction(() => document.querySelectorAll('.mchip:not(.pending)').length > 3);
+    const month = today.slice(0, 7);
+    const expected = await p.evaluate(m => window.calls.filter(c => c.n === 'getCaptainMonth').length && document.querySelectorAll('.mchip').length, month);
+    assert.ok(expected >= 3, 'every wash day of this month now shows the job');
+    assert.match(await p.evaluate(() => window.lastMessage), /calendar for \d+ wash days/);
+    if (process.env.SHOT6) await p.screenshot({path: process.env.SHOT6});
+    // Drag one later day back to the list: only that day comes off.
+    const chips = p.locator('.mchip');
+    const second = await chips.nth(1).boundingBox(), q = await p.locator('.unassigned').boundingBox();
+    const before = await chips.count();
+    await p.mouse.move(second.x + 10, second.y + 6); await p.mouse.down();
+    await p.mouse.move(q.x + q.width / 2, q.y + 40, {steps: 10}); await p.mouse.up();
+    await p.waitForFunction(n => document.querySelectorAll('.mchip').length === n - 1, before);
+    const last = await p.evaluate(() => window.calls.filter(c => c.n === 'assignPayrollJob').at(-1).d);
+    assert.equal(last.captainId, null); assert.equal(last.series, undefined);
+  } finally { await browser.close(); server.close(); }
+});
