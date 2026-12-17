@@ -1,6 +1,6 @@
 {
   "auth": { "providers": { "emailPassword": true, "googleSignIn": { "oAuthBrandDisplayName": "WashKrew operations", "supportEmail": "ajay@trustkeyper.com" } } },
-  "functions": [{ "source": "backend/firebase/functions", "codebase": "wheelio", "runtime": "nodejs24", "ignore": ["node_modules", ".git", ".secret.local", "firebase-debug.log", "firebase-debug.*.log"] }],
+  "functions": [{ "source": "backend/firebase/functions-python", "codebase": "wheelio", "runtime": "python313", "ignore": ["venv", "**/__pycache__", ".git", ".secret.local", "firebase-debug.log", "firebase-debug.*.log", "tests"] }],
   "storage": { "rules": "backend/firebase/storage.rules" },
   "firestore": {
     "rules": "backend/firebase/firestore.rules",

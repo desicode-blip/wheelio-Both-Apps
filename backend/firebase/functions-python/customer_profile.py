@@ -5,10 +5,22 @@ import re
 from firebase_admin import firestore
 
 from dispatch import as_timestamp, document_id
+from evidence import IMAGE_TYPES, media_accepted
 from locations import DomainError, bounded_text, document_hash, operations_config, valid_position, whole_number
 
 _STAMP = firestore.SERVER_TIMESTAMP
 _PHOTO_CONSENT = "vehicle-after-photos-toggle-v2"
+
+
+def save_profile_photo(db, evidence, uid, data):
+    role, remove = data.get("role"), data.get("remove")
+    if role not in ("customer", "captain") or type(remove) is not bool:
+        raise DomainError("invalid-argument", "Choose your app profile.")
+    path = None if remove else f"profiles/{uid}/{role}.jpg"
+    if path and not media_accepted(evidence.metadata(path), IMAGE_TYPES, 8):
+        raise DomainError("invalid-argument", "Choose a profile photo smaller than 8 MB.")
+    db.document(f"users/{uid}").update({f"{role}PhotoPath": path, "updatedAt": _STAMP})
+    return {"path": path}
 
 
 def sync_verified_phone(db, uid, phone):

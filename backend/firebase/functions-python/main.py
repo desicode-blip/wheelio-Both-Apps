@@ -8,23 +8,39 @@ import time
 from datetime import UTC, datetime
 
 import firebase_admin
-from firebase_admin import firestore
-from firebase_functions import firestore_fn, https_fn, options
+from firebase_admin import auth as admin_auth, firestore
+from firebase_functions import firestore_fn, https_fn, options, scheduler_fn
 from firebase_functions.params import SecretParam
 
 import account_actions
+import admin_people
+import admin_pricing
+import admin_reviews
+import booking_documents
+from account_lifecycle import delete_account, register_account
 import captain_availability
+import captain_enrollment
+import maintenance
+import payroll
+import retention
+import wash
 from availability import get_availability
+from booking import create_booking, create_checkout
+from cancellation import abandon_checkout, cancel_booking, get_cancellation_quote
+from coupon_checkout import preview_coupon
 from credits import get_wallet, migrate_legacy_value
-from customer_profile import save_customer_place, set_booking_photo_ai, sync_verified_phone
+from customer_profile import save_customer_place, save_profile_photo, set_booking_photo_ai, sync_verified_phone
 from deletion_intake import request_deletion
 from dispatch import claim_job, dispatch, refresh_captain_offers, reject_job, signal
+from evidence import PrivatePhotoChecks, StorageEvidence
 from locations import DomainError, area_policy, check_service_address, match_service_location, operations_config, phone_actor
 from notifications import order_notices, save_job_offer, save_notice, send_inbox_push
 from payment_capture import capture_provider_event, check_payment, payment_failed_notice
+from photo_workflows import VertexVehiclePhotos, begin_identity, check_wash_photos, identify_vehicle, verify_identity
 from places import GooglePlaces, search_places, select_place
 from razorpay import Razorpay, signature_matches
 from refunds import process_refund, verify_refund_event
+from reviewer import require_reviewer
 from wallet_topup import create_wallet_topup
 
 firebase_admin.initialize_app()
@@ -47,6 +63,13 @@ _CORS = options.CorsOptions(cors_origins=[
 ], cors_methods=["POST"])
 _DELETION_ORIGINS = {"https://washkrew.com", "https://www.washkrew.com", "https://washkrew.web.app"}
 _REMOVED = "This app account has been removed or is being deleted. Log in with a fresh SMS code to register again."
+
+
+def _retry_firestore_event(function):
+    # Firebase Functions Python 0.7.0 emits this setting but Firestore's
+    # public decorators don't expose it. Keep the existing retry policy.
+    function.__firebase_endpoint__.eventTrigger["retry"] = True
+    return function
 
 
 def _invoke(request, handler):
@@ -93,7 +116,8 @@ def _check_removed_role(db, auth, role):
 
 def _account_call(request, handler, *, role_scoped=False, role=None):
     def authorized(db, auth, data):
-        _check_removed_role(db, auth, data.get("role") if role_scoped else role)
+        required_role = role(data) if callable(role) else role
+        _check_removed_role(db, auth, data.get("role") if role_scoped else required_role)
         uid = phone_actor(auth.uid if auth else None, auth.token if auth else {})
         return handler(db, uid, data)
 
@@ -123,6 +147,25 @@ def checkServiceAddress(request: https_fn.CallableRequest):
 @https_fn.on_call(cors=_CORS, invoker="private")
 def getAvailability(request: https_fn.CallableRequest):
     return _invoke(request, lambda db, auth, data: get_availability(db, auth.uid if auth else None, data, time.time()))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1)
+def registerAccount(request: https_fn.CallableRequest):
+    def handle(db, auth, data):
+        token = auth.token if auth else {}
+        uid = phone_actor(auth.uid if auth else None, token)
+        return register_account(db, StorageEvidence(), uid, token, data, time.time())
+
+    return _invoke(request, handle)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", timeout_sec=120)
+def deleteOwnAccount(request: https_fn.CallableRequest):
+    def handle(db, auth, data):
+        uid = phone_actor(auth.uid if auth else None, auth.token if auth else {})
+        return delete_account(db, StorageEvidence(), uid, data, time.time())
+
+    return _invoke(request, handle)
 
 
 @https_fn.on_call(cors=_CORS, invoker="private")
@@ -221,6 +264,448 @@ def setBookingPhotoAi(request: https_fn.CallableRequest):
     return _account_call(request, lambda db, uid, data: set_booking_photo_ai(db, uid, data, time.time()), role="customer")
 
 
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def createBooking(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: create_booking(db, _razorpay_providers(), uid, data, time.time()), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def createCheckout(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: create_checkout(db, _razorpay_providers(), uid, data, time.time()), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def abandonCheckout(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: abandon_checkout(db, _razorpay_providers(), uid, data, time.time()), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def cancelBooking(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: cancel_booking(db, uid, data, time.time()), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def getCancellationQuote(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: get_cancellation_quote(db, uid, data, time.time()), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def previewRefundCoupon(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: preview_coupon(db, uid, data, time.time_ns() // 1_000_000), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1)
+def updateWashProgress(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: wash.update_progress(db, StorageEvidence(), uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def recordWashEvidence(request: https_fn.CallableRequest):
+    return _account_call(
+        request, lambda db, uid, data: wash.record_wash_evidence(db, StorageEvidence(), PrivatePhotoChecks(db), uid, data), role="captain",
+    )
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def recordCustomerPhoto(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: wash.record_customer_media(db, StorageEvidence(), uid, data, photo=True), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def recordCustomerMedia(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: wash.record_customer_media(db, StorageEvidence(), uid, data), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=[_MAPS_KEY])
+def updateCaptainLocation(request: https_fn.CallableRequest):
+    def update(db, uid, data):
+        routes = (lambda origin, target: wash.google_arrival(_MAPS_KEY.value, origin, target)) if _MAPS_KEY.value else None
+        return wash.update_location(db, routes, uid, data, time.time())
+
+    return _account_call(request, update, role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def approveWash(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: wash.approve_wash(db, uid, data, time.time()), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def rateWash(request: https_fn.CallableRequest):
+    return _account_call(request, wash.rate_wash, role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def reportWashProblem(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: wash.report_wash_problem(db, StorageEvidence(), uid, data, time.time()), role="customer")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def recordCaptainDisputeResponse(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: wash.record_dispute_response(db, StorageEvidence(), uid, data), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def updateVehicleHelp(request: https_fn.CallableRequest):
+    return _account_call(
+        request, lambda db, uid, data: wash.update_vehicle_help(db, uid, data, time.time()),
+        role=lambda data: "captain" if data.get("action") == "request" else "customer",
+    )
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def saveProfilePhoto(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: save_profile_photo(db, StorageEvidence(), uid, data), role_scoped=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def startCaptainTraining(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: captain_enrollment.start_training(db, uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def recordTrainingProgress(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: captain_enrollment.record_training_progress(db, uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def submitTrainingQuiz(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: captain_enrollment.submit_quiz(db, uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def saveCaptainPayout(request: https_fn.CallableRequest):
+    def handle(db, auth, data):
+        _check_removed_role(db, auth, "captain")
+        token = auth.token if auth else {}
+        uid = phone_actor(auth.uid if auth else None, token)
+        return captain_enrollment.save_payout(db, uid, data, token.get("auth_time"), time.time())
+
+    return _invoke(request, handle)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def submitCaptainApplication(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: captain_enrollment.submit_application(db, StorageEvidence(), uid, data), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def beginCaptainIdentity(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: begin_identity(db, uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", timeout_sec=120, memory=options.MemoryOption.MB_512)
+def verifyCaptainIdentity(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: verify_identity(db, StorageEvidence(), uid, data, time.time()), role="captain")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", timeout_sec=120, memory=options.MemoryOption.MB_512)
+def checkWashPhotos(request: https_fn.CallableRequest):
+    return _account_call(
+        request, lambda db, uid, data: check_wash_photos(db, StorageEvidence(), PrivatePhotoChecks(db), VertexVehiclePhotos(db), uid, data, time.time()),
+        role="captain",
+    )
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", timeout_sec=120, memory=options.MemoryOption.MB_512)
+def identifyVehicle(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: identify_vehicle(db, VertexVehiclePhotos(db), uid, data, time.time()))
+
+
+def _operator_call(request, handler, *, fresh=False):
+    def handle(db, auth, data):
+        _check_removed_role(db, auth, None)
+        now = time.time()
+        reviewer = require_reviewer(db, auth.uid if auth else None, auth.token if auth else {}, now, fresh=fresh)
+        return handler(db, reviewer, data, now)
+
+    return _invoke(request, handle)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def listCaptainApplications(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.list_captain_applications(db, reviewer, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def getCaptainApplication(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.get_captain_application(db, StorageEvidence(), data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def reviewCaptainApplication(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.review_captain_application(db, StorageEvidence(), reviewer, data, now), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def listIdentityReviews(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.list_identity_reviews(db, now))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def reviewCaptainIdentity(request: https_fn.CallableRequest):
+    return _operator_call(request, admin_reviews.review_captain_identity, fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def listWashReports(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.list_wash_reports(db))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def reviewWashReport(request: https_fn.CallableRequest):
+    return _operator_call(request, admin_reviews.review_wash_report, fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def listRefundRequests(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.list_refund_requests(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", secrets=_PAYMENT_SECRETS)
+def reviewRefundRequest(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.review_refund_request(db, _razorpay_providers(), reviewer, data, now), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def listDeletionRequests(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.list_deletion_requests(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", timeout_sec=120)
+def reviewDeletionRequest(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_reviews.review_deletion_request(db, StorageEvidence(), reviewer, data, now), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def getVehiclePricing(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_pricing.get_vehicle_pricing(db))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def updateVehiclePricing(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_pricing.update_vehicle_pricing(db, reviewer, data), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def getAreaPricing(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_pricing.get_area_pricing(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def saveAreaPricing(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_pricing.save_area_pricing(db, reviewer, data), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def getAdminHome(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_people.get_home(db, now))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def listAdminCustomers(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_people.list_customers(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def getAdminCustomer(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_people.get_customer(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def listCaptainDirectory(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_people.captain_directory(db, now))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def createAdminCustomer(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_people.create_customer(db, reviewer, data, now), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def createAdminCaptain(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_people.create_captain(db, StorageEvidence(), reviewer, data, now), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def setCaptainAccess(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: admin_people.set_captain_access(db, reviewer, data, now), fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def setOperatingModel(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.set_operating_model, fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def getPayrollOverview(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.get_overview(db))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def savePayrollSettings(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.save_settings, fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def setCaptainEmployment(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.set_captain_employment, fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def savePayrollCustomer(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.save_customer)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def listPayrollCustomers(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.list_customers(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def listPayrollBills(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.list_bills(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def recordPayrollPayment(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.record_payment, fresh=True)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def markPayrollReminder(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.mark_reminder)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def getPayrollDay(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.get_day(db, data, now))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def getCaptainMonth(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.get_captain_month(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def assignPayrollJob(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.assign_job)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def smartPlanPayrollDay(request: https_fn.CallableRequest):
+    return _operator_call(request, payroll.smart_plan_day)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def setPayrollLeave(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.set_leave(db, data, now))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def listPayrollAlerts(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.list_alerts(db, data))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def markPayrollAlertRead(request: https_fn.CallableRequest):
+    return _operator_call(request, lambda db, reviewer, data, now: payroll.mark_alert_read(db, data))
+
+
+def _signed_in_call(request, handler):
+    def handle(db, auth, data):
+        if not auth or not auth.uid:
+            raise DomainError("unauthenticated", "Sign in again.")
+        _check_removed_role(db, auth, None)
+        return handler(db, auth.uid, data)
+
+    return _invoke(request, handle)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def payrollCantDo(request: https_fn.CallableRequest):
+    return _signed_in_call(request, lambda db, uid, data: payroll.cant_do(db, uid, data, time.time()))
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", cpu=1, max_instances=2)
+def payrollPhotoLink(request: https_fn.CallableRequest):
+    return _signed_in_call(request, lambda db, uid, data: payroll.photo_link(db, StorageEvidence(), uid, data, time.time()))
+
+
+_PRIVATE_PHOTO_CORS = options.CorsOptions(cors_origins=_CORS.cors_origins, cors_methods=["GET"])
+
+
+def _private_photo(request, read, message, sign_in="Sign in again."):
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+    if request.method != "GET":
+        return https_fn.Response("GET required", status=405, headers=headers)
+    token = re.fullmatch(r"Bearer (.+)", request.headers.get("Authorization", ""))
+    if not token:
+        return https_fn.Response(sign_in, status=401, headers=headers)
+    try:
+        decoded = admin_auth.verify_id_token(token[1])
+    except Exception:
+        return https_fn.Response("Sign in again.", status=401, headers=headers)
+    try:
+        db, evidence = firestore.client(), StorageEvidence()
+        now = time.time()
+        require_reviewer(db, decoded.get("uid"), decoded, now)
+        path, metadata = read(db, evidence, request.args, now)
+        return https_fn.Response(evidence.read(path, metadata.get("generation")), headers=headers, content_type=metadata["contentType"])
+    except DomainError as error:
+        status = {"not-found": 404, "invalid-argument": 400, "unauthenticated": 401}.get(error.code, 403)
+        return https_fn.Response(str(error), status=status, headers=headers)
+    except Exception as error:
+        logging.error("Private review evidence unavailable (%s)", type(error).__name__)
+        return https_fn.Response(message, status=503, headers=headers)
+
+
+@https_fn.on_request(invoker="private", cors=_PRIVATE_PHOTO_CORS)
+def captainApplicationPhoto(request: https_fn.Request):
+    return _private_photo(request, admin_reviews.captain_application_photo, "The private photo could not be loaded. Try again.",
+                          "Sign in with your approved Google account.")
+
+
+@https_fn.on_request(invoker="private", cors=_PRIVATE_PHOTO_CORS)
+def washReportPhoto(request: https_fn.Request):
+    return _private_photo(request, admin_reviews.wash_report_photo, "Evidence could not be loaded. Refresh and try again.")
+
+
+@https_fn.on_request(invoker="private", cors=_PRIVATE_PHOTO_CORS)
+def identityReviewPhoto(request: https_fn.Request):
+    return _private_photo(request, admin_reviews.identity_review_photo, "The private photo could not be loaded. Try again.",
+                          "Sign in with your approved Google account.")
+
+
+@https_fn.on_call(cors=_CORS, invoker="private")
+def createBookingDocument(request: https_fn.CallableRequest):
+    return _account_call(request, lambda db, uid, data: booking_documents.create_document(db, uid, data, time.time()),
+                         role="customer")
+
+
+@https_fn.on_request(invoker="private", timeout_sec=120)
+def downloadBookingDocument(request: https_fn.Request):
+    headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
+    if request.method != "GET":
+        return https_fn.Response("GET required", status=405, headers=headers)
+    try:
+        db = firestore.client()
+        download, order = booking_documents.consume_document(db, request.args.get("token"), time.time())
+        reference = re.sub(r"[^A-Za-z0-9_-]", "", str(order.get("ref") or download["orderId"]))
+        if download["kind"] == "receipt":
+            headers["Content-Disposition"] = f'attachment; filename="WashKrew-{reference}-receipt.pdf"'
+            return https_fn.Response(booking_documents.receipt_pdf(order), headers=headers, content_type="application/pdf")
+        stream = booking_documents.evidence_download(db, StorageEvidence(), download["orderId"], order)
+        headers["Content-Disposition"] = f'attachment; filename="WashKrew-{reference}-evidence.zip"'
+        return https_fn.Response(stream, headers=headers, content_type="application/zip")
+    except DomainError as error:
+        return https_fn.Response(str(error), status=403, headers=headers)
+    except Exception as error:
+        logging.error("Booking download unavailable (%s)", type(error).__name__)
+        return https_fn.Response("Download unavailable. Open the booking and try again.", status=500, headers=headers)
+
+
+
 def _check_payment_call(request, *, verify=False, topup=False):
     def handle(db, uid, data):
         return check_payment(db, _razorpay_providers(), uid, data, time.time(), verify=verify, topup=topup)
@@ -302,9 +787,20 @@ def washkrewRazorpayLiveWebhook(request: https_fn.Request):
     return _webhook(request, "live", "washkrew", _WASHKREW_WEBHOOK.value)
 
 
+@_retry_firestore_event
 @firestore_fn.on_document_created(document="refunds/{orderId}", secrets=_PAYMENT_SECRETS)
 def refundCancelledBooking(event):
     process_refund(firestore.client(), _razorpay_providers(), event.params["orderId"], time.time())
+
+
+@scheduler_fn.on_schedule(schedule="every 60 minutes", timeout_sec=540)
+def maintainDataRetention(event):
+    retention.maintain_retention(firestore.client(), StorageEvidence(), time.time())
+
+
+@scheduler_fn.on_schedule(schedule="every 5 minutes", timeout_sec=300, secrets=_PAYMENT_SECRETS)
+def maintainBookings(event):
+    maintenance.maintain_bookings(firestore.client(), StorageEvidence(), _razorpay_providers(), time.time())
 
 
 @https_fn.on_request(invoker="private")
@@ -354,6 +850,7 @@ def notifyJobOffer(event):
     save_job_offer(firestore.client(), event.id, event.data.to_dict(), datetime.now(UTC))
 
 
+@_retry_firestore_event
 @firestore_fn.on_document_created(document="notifications/{notificationId}")
 def sendInboxPush(event):
     send_inbox_push(firestore.client(), event.params["notificationId"], event.data.to_dict(), datetime.now(UTC))

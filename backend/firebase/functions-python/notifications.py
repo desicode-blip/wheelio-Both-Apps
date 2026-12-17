@@ -1,7 +1,7 @@
 """Booking and offer notifications with private inbox and FCM delivery."""
 
 from collections import Counter
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 
 from firebase_admin import firestore, messaging

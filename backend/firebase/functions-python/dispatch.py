@@ -3,7 +3,7 @@
 import logging
 import re
 from collections import Counter
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from random import uniform
 from time import monotonic, sleep
 
@@ -318,57 +318,11 @@ def dispatch(db, order_id, now):
     uid = select(db.transaction())
     if uid:
         try:
-            _assign_series(db, ref, uid)
+            from payroll import assign_series
+
+            assign_series(db, ref, uid, None, "auto")
         except Exception as error:
             logging.error("Plan series assignment failed", extra={"code": type(error).__name__})
-
-
-def _assign_series(db, ref, uid):
-    order = ref.get().to_dict() or {}
-    plan_id = order.get("planId")
-    if not plan_id or (order.get("planVisits") or 0) <= 1:
-        return
-    last = (date.fromisoformat(order["day"]) + timedelta(days=31)).isoformat()
-    siblings = query(db, "orders", ("planId", "==", plan_id)).limit(300).get()
-    upcoming = sorted((row for row in siblings if order["day"] < row.to_dict().get("day", "") <= last),
-                      key=lambda row: row.to_dict()["day"])
-
-    @firestore.transactional
-    def assign(tx, sibling_ref):
-        visit = sibling_ref.get(transaction=tx).to_dict() or {}
-        scheduled = visit.get("status") == "scheduled"
-        if visit.get("paymentStatus") != "captured" or visit.get("arrivedAt") or (
-            not scheduled and visit.get("status") not in ("searching", "onTheWay")
-        ):
-            return
-        next_ref = db.document(f"captains/{uid}")
-        captain = next_ref.get(transaction=tx).to_dict() or {}
-        leave = db.document(f"payrollLeave/{uid}_{visit['day']}").get(transaction=tx)
-        previous = visit.get("captainId")
-        previous = db.document(f"captains/{previous}").get(transaction=tx) if previous and previous != uid else None
-        offers = _offer_query(db, sibling_ref.id).get(transaction=tx)
-        if not captain.get("approved") or captain.get("employment") != "payroll" or captain.get("pausedAt") or captain.get("deactivated") or captain.get("workStatus") == "blocked" or leave.exists:
-            return
-        if previous is not None and previous.exists:
-            count = previous.to_dict().get("activeJobCount", 1)
-            tx.update(previous.reference, {"activeJobCount": max(0, count - 1), "updatedAt": _STAMP})
-        if visit.get("captainId") != uid:
-            fields = assignment_fields(uid, captain, "auto")
-            if scheduled:
-                fields["status"] = "scheduled"
-            tx.update(sibling_ref, fields)
-            tx.update(next_ref, {"activeJobCount": captain.get("activeJobCount", 0) + 1, "updatedAt": _STAMP})
-        tx.update(sibling_ref, {"plannedHour": None, "plannedMinute": None, "planSeq": None, "plannedBy": "auto", "updatedAt": _STAMP})
-        for offer in offers:
-            if offer.to_dict().get("status") == "pending":
-                tx.update(offer.reference, {"status": "withdrawn", "closedReason": "assigned", "updatedAt": _STAMP})
-        booking_event(tx, sibling_ref, "captainAssigned", captainId=uid, by="auto")
-
-    for row in upcoming:
-        try:
-            assign(db.transaction(), row.reference)
-        except Exception as error:
-            logging.error("Plan visit assignment failed", extra={"code": type(error).__name__})
 
 
 def refresh_captain_offers(db, uid, now):

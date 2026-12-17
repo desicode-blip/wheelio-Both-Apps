@@ -1,10 +1,10 @@
 # WashKrew Python Functions migration
 
-The Customer app, Captain app, admin portal and website share a Firebase Functions backend. The default deployment uses Node.js 24 from [firebase.json](../../../firebase.json). The Python 3.13 implementation runs against the Firebase Emulator Suite using [firebase.python-emulator.json](../../../firebase.python-emulator.json).
+The Customer app, Captain app, admin portal and website share a Firebase Functions backend. [firebase.json](../../../firebase.json) selects Python 3.13 for the existing `wheelio` codebase in `asia-south1`. The [Node implementation](../functions/src/index.mjs) remains available for comparison tests, existing operator tooling and rollback.
 
 ## Current coverage
 
-The Python module implements 37 of the 112 function exports in the Node baseline at `d57bd47`. The function names, region, Firestore paths and client contracts follow [the Node entry point](../functions/src/index.mjs).
+The Python [entry point](main.py) exports the same 112 function names as the Node baseline at `d57bd47`. The app callables, private HTTP routes, Firestore triggers and scheduled jobs use the existing payloads, collection paths and regional addresses.
 
 | Area | Python handlers | Evidence |
 | --- | --- | --- |
@@ -16,8 +16,10 @@ The Python module implements 37 of the 112 function exports in the Node baseline
 | Payment confirmation and refunds | `verifyPayment`, `checkPayment`, the three Razorpay webhooks, `refundCancelledBooking` | [payment_capture.py](payment_capture.py), [razorpay.py](razorpay.py), [refunds.py](refunds.py) |
 | Legacy balances and top-ups | `getWallet`, `prepareMyCoupons`, `createWalletTopup`, `verifyWalletTopup`, `checkWalletTopup` | [credits.py](credits.py), [wallet_topup.py](wallet_topup.py) |
 | Account and booking preferences | `saveCustomerPlace`, `syncVerifiedPhone`, `setBookingPhotoAi` | [customer_profile.py](customer_profile.py) |
-
-The other 75 exports still use Node. They include booking and checkout creation, cancellation and coupon issuance, account registration and cleanup, Captain onboarding, wash progress and evidence handling, payroll administration, photo processing, and both scheduled maintenance jobs.
+| Booking creation, pricing and cancellation | Customer checkout, provider-backed capture, catalog, coupon reservation and cancellation | [booking.py](booking.py), [catalog.py](catalog.py), [coupon_checkout.py](coupon_checkout.py), [cancellation.py](cancellation.py) |
+| Account lifecycle, onboarding and wash | Registration, role cleanup, Captain onboarding, wash progress, photo consent and optional AI | [account_lifecycle.py](account_lifecycle.py), [captain_enrollment.py](captain_enrollment.py), [wash.py](wash.py), [photo_workflows.py](photo_workflows.py) |
+| Admin and payroll | Approved Google reviewer access, dashboards, invitations, pricing, reviews, payroll calendars and billing | [reviewer.py](reviewer.py), [admin_people.py](admin_people.py), [admin_pricing.py](admin_pricing.py), [admin_reviews.py](admin_reviews.py), [payroll.py](payroll.py) |
+| Booking documents and schedules | One-use receipts and evidence bundles, retention, payment recovery, job sweeps and review deadlines | [booking_documents.py](booking_documents.py), [maintenance.py](maintenance.py), [retention.py](retention.py) |
 
 ## Run the emulator tests
 
@@ -29,6 +31,7 @@ $python = 'backend/firebase/functions-python/venv/Scripts/python.exe'
 & $python -m pip install -r backend/firebase/functions-python/requirements.txt
 npm ci --prefix backend/firebase/functions
 $env:PYTHONPATH = (Resolve-Path backend/firebase/functions-python).Path
+$env:FUNCTIONS_DISCOVERY_TIMEOUT = '60'
 $secretFile = 'backend/firebase/functions-python/.secret.local'
 $fixtureKeys = @(
     'GOOGLE_MAPS_SERVER_KEY', 'RAZORPAY_TEST_KEY_ID', 'RAZORPAY_TEST_KEY_SECRET',
@@ -42,15 +45,13 @@ foreach ($name in $fixtureKeys) {
     }
 }
 $tests = "$python -m unittest discover -s backend/firebase/functions-python/tests -v"
-firebase --config firebase.python-emulator.json --project demo-wheelio emulators:exec --only auth,firestore,functions $tests
+firebase --config firebase.python-emulator.json --project demo-wheelio emulators:exec --only auth,firestore,storage,functions $tests
 ```
 
-The placeholders are inputs for local startup and raw-request signature tests. The provider tests mock Google Places, Razorpay and FCM. The payment test starts with a fixture booking that already has a Razorpay order ID. It verifies callback signatures, fee accounting, idempotent capture, offer delivery to eligible Captains, and a single successful claim. Firestore event tests verify the inbox entries for each offer. The tests reset synthetic documents in the demo Firestore emulator.
+The placeholders are local startup and raw-request signature fixtures. The provider tests mock Google Places, Razorpay and FCM. The booking tests cover checkout creation, callback signatures, fee accounting, idempotent capture, offer delivery to eligible Captains, and a single successful claim. Firestore event tests cover inbox delivery. Admin tests use a synthetic allowlisted Google account. The test suite resets synthetic documents in the demo Firestore emulator.
 
-## Production parity still to verify
+## Deployment verification
 
-- The current Firebase Python SDK emits Firestore triggers without automatic retries. Preserve the existing Eventarc retry policy for `sendInboxPush` and `refundCancelledBooking` before cutover. [Firebase retry behavior](https://firebase.google.com/docs/functions/retries)
-- Verify the deployed gateway supplies a trustworthy client address for the Places and deletion-intake rate limits. Test Google Places and FCM with the staging gateway and device builds.
-- After checkout creation is ported, run a Razorpay test-mode transaction from the Customer app and verify the Captain foreground offer and background push on Android and iOS. [Razorpay test mode](https://razorpay.com/blog/instant-payment-gateway-activation-india/)
-- Port and validate the remaining handlers using the Node behavior as the baseline. Include concurrent booking and payment updates, webhook signature verification and replay, deadline recovery, and private evidence access before cutover.
-- Plan the runtime switch with one active implementation per function name and Firestore trigger. Use the existing gateway setup in [operations.cjs](../operations.cjs) for client-facing routes and preserve the existing Firebase project, rules, IAM and merchant configuration. Keep a rollback to the verified Node build.
+- Use the [existing deployment and gateway steps](../../../docs/FIREBASE-BOOKINGS.md). Verify the gateway provides trustworthy client addresses for the Places and deletion-intake rate limits.
+- The Python SDK manifest preserves Eventarc retries for `sendInboxPush` and `refundCancelledBooking`. Confirm the deployed retry policies and scheduled jobs when changing the runtime. [Firebase retry behavior](https://firebase.google.com/docs/functions/retries)
+- Use an authorized Razorpay test-mode booking to check checkout on a Customer device and verify the Captain app's foreground offer, Android inbox and iPhone background push. The emulator suite exercises the corresponding backend contracts with simulated provider responses. [Razorpay test mode](https://razorpay.com/docs/payments/dashboard/test-live-modes/)

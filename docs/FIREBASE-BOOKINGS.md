@@ -54,8 +54,10 @@ rate-limited and uses the existing Maps secret. It cannot manufacture coverage.
 
 ## Verify locally
 
-Use Node **24**, pnpm **11** and Java **21+**. Install dependencies without changing
-locks unnecessarily:
+Use Python **3.13**, Node **24**, pnpm **11** and Java **21+**. Run the
+[Python Functions tests](../backend/firebase/functions-python/README.md) for the active
+backend. The existing Node suite covers Firestore and Storage rules, the admin
+portal, and the pre-migration service behavior:
 
 ```sh
 npm --prefix backend/firebase ci
@@ -71,8 +73,12 @@ into normal app builds. See [hookup rules](BACKEND-HOOKUP.md).
 
 ## Deployment
 
-Deploy only verified changes to the existing project. For a complete deliberate
-Functions/rules rollout (narrow the `--only` list for smaller changes):
+Deploy only verified changes to the existing project. Prepare the Python 3.13
+virtual environment using the [Functions setup](../backend/firebase/functions-python/README.md).
+The deployment uses the existing `wheelio` codebase, function names and
+`asia-south1` region. Set `FUNCTIONS_DISCOVERY_TIMEOUT=60` in the CLI environment
+if local discovery takes more than the default 10 seconds. For a complete
+Functions/rules rollout, use:
 
 ```sh
 pnpm exec firebase deploy --only "functions,firestore,storage" --project wheelio-apps --account ajay@trustkeyper.com
@@ -90,6 +96,14 @@ Storage object deletion, without granting object creation or Storage admin; see
 [the lifecycle correction](ACCOUNT-LIFECYCLE-RECOVERY-2026-11-03.md). Verify actual deployed source/runtime,
 authentication rejection and required private service access after publication.
 Warm minima remain **0**; no recurring warm-instance cost was approved.
+
+For the runtime cutover, verify the function deployment reports Python 3.13,
+both schedules are active, and the refund and FCM triggers retain retries.
+Run a Razorpay test-mode booking from a Customer device and check the offer
+in the Captain app. Check background push on iPhone and the in-app inbox on Android.
+Verify the private admin portal
+and payroll with authorized test data. Keep the previous Node release available
+for rollback using the same Firebase codebase and gateway setup.
 
 If publishing authentication expires, use the local CLI callback:
 

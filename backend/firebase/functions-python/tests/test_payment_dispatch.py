@@ -5,10 +5,12 @@ import hmac
 import io
 import json
 import os
+import subprocess
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -16,7 +18,10 @@ import firebase_admin
 from firebase_admin import firestore
 
 from availability import IST
+from booking import create_checkout
+from booking_policy import checkout_identity
 from dispatch import as_timestamp, dispatch, slot_ref, window_bounds
+from evidence import StorageEvidence
 from geohash import encode
 from locations import DomainError
 from payment_capture import capture_payment, check_payment
@@ -34,6 +39,26 @@ def _sign(raw, secret=_SECRET):
 
 
 class RazorpayContractTest(unittest.TestCase):
+    def test_booking_identity_matches_node_for_current_and_historical_requests(self):
+        legacy = {"plate": "TS 09 AB1234", "vehicleKind": "sedan", "societyId": "fixture", "washKind": "wetOutside",
+                  "floor": "B1", "day": "2026-12-20", "startHour": 10, "endHour": 12}
+        modern = {
+            **legacy, "windows": [{"startHour": 15, "endHour": 17}, {"startHour": 10, "endHour": 12}],
+            "tower": "सी", "parking": "P1", "vehiclePosition": {"latitude": 17.4, "longitude": 0.000001},
+            "couponCode": " wk-12345678-12345678 ", "expectedCouponPaise": 2000, "expectedAmountPaise": 10000,
+            "serviceLevel": "basic", "coverage": "exterior",
+        }
+        requests = [legacy, modern, {**modern, "plan": {"frequency": 2, "weekdays": [5, 2], "start": "2026-12-20"}}]
+        source = """
+            import {readFileSync} from 'node:fs';
+            import {checkoutIdentity} from './src/checkout-identity.mjs';
+            console.log(JSON.stringify(JSON.parse(readFileSync(0,'utf8')).map(checkoutIdentity)));
+        """
+        node_root = Path(__file__).resolve().parents[2] / "functions"
+        result = subprocess.run(["node", "--input-type=module", "-e", source], cwd=node_root,
+                                input=json.dumps(requests), capture_output=True, encoding="utf-8", check=True)
+        self.assertEqual([checkout_identity(request) for request in requests], json.loads(result.stdout))
+
     def test_provider_card_details_and_refund_idempotency(self):
         calls = []
 
@@ -81,10 +106,12 @@ class PaidDispatchEmulatorTest(unittest.TestCase):
         if host not in ("localhost:8080", "127.0.0.1:8080") or auth_host not in ("localhost:9099", "127.0.0.1:9099"):
             raise RuntimeError("Run with the demo Firestore and Auth emulators.")
         app = firebase_admin.initialize_app(options={"projectId": PROJECT}, name="python-payment-tests")
+        cls.app = app
         cls.addClassCleanup(firebase_admin.delete_app, app)
         cls.db = firestore.client(app)
         cls.clear_url = f"http://{host}/emulator/v1/projects/{PROJECT}/databases/(default)/documents"
         cls.captains = [cls.create_actor(auth_host, f"+91900000000{i}") for i in (4, 5)]
+        cls.customer = cls.create_actor(auth_host, "+919000000006")
 
     @staticmethod
     def create_actor(auth_host, phone):
@@ -202,10 +229,51 @@ class PaidDispatchEmulatorTest(unittest.TestCase):
         self.assertEqual(self.order.get().get("paymentStatus"), "unpaid")
         self.assertEqual(list(self.db.collection("jobOffers").stream()), [])
 
-    def test_capture_without_capacity_records_fee_adjusted_coupon_review(self):
-        from payment_capture import _COUPON_POLICY
+    def test_customer_booking_checkout_and_payment_produce_captain_offers(self):
+        uid, token = self.customer
+        self.db.document(f"users/{uid}").set({"name": "Fixture customer", "roles": ["customer"]})
+        for captain, _ in self.captains:
+            self.make_captain(captain)
+        self.db.document("config/operations").update({
+            "societies": [{"id": "fixture-area", "name": "Fixture Building", "location": _POSITION, "active": True, "area": "Fixture locality"}],
+            "vehicleTypes": [{"kind": "sedan", "name": "Sedan", "pricePaise": 10000, "captainPayPaise": 7500}],
+            "captainEarningsPolicy": "netGatewayPlusPlatformV1", "platformFeeBps": 300,
+        })
+        data = {"requestId": "combined-booking", "plate": "TS09AB1234", "vehicleKind": "sedan", "floor": "B1", "washKind": "wetOutside",
+                "vehiclePosition": _POSITION, "societyId": "fixture-area", "day": self.day, **self.window, "expectedAmountPaise": 10000}
+        auth = {"Authorization": f"Bearer {token}"}
+        booking = post(f"{FUNCTIONS}/createBooking", {"data": data}, auth)["result"]
+        self.assertEqual(booking["amount"], 10000)
+        repeats = []
 
-        self.order.update({"cancellationPolicy": _COUPON_POLICY})
+        def transport(request, timeout):
+            repeats.append(request.method)
+            if request.method == "POST":
+                self.assertEqual(json.loads(request.data)["notes"]["wheelioBookingId"], booking["bookingId"])
+                reply = {"id": "order_combined", "amount": 10000, "currency": "INR"}
+            else:
+                reply = {**self.payment, "order_id": "order_combined", "id": "pay_combined"}
+            return io.BytesIO(json.dumps(reply).encode())
+
+        provider = {"test": Razorpay("rzp_test_fixture", _SECRET, open_url=transport)}
+        checkout = create_checkout(self.db, provider, uid, {"booking": data}, self.now)
+        self.assertEqual(checkout["orderId"], "order_combined")
+        self.assertEqual(create_checkout(self.db, provider, uid, {"booking": data}, self.now), checkout)
+        self.assertEqual(repeats, ["POST"])
+        result = check_payment(self.db, provider, uid, {
+            "bookingId": booking["bookingId"], "orderId": "order_combined", "paymentId": "pay_combined",
+            "signature": _sign(b"order_combined|pay_combined"),
+        }, self.now, verify=True)
+        self.assertEqual(result["status"], "searching")
+        self.assertEqual({offer.get("captainId") for offer in self.db.collection("jobOffers").stream()}, {captain for captain, _ in self.captains})
+        with self.assertRaises(HTTPError) as changed:
+            post(f"{FUNCTIONS}/createBooking", {"data": {**data, "floor": "B2"}}, auth)
+        self.assertEqual(json.load(changed.exception)["error"]["status"], "FAILED_PRECONDITION")
+
+    def test_capture_without_capacity_records_fee_adjusted_coupon_review(self):
+        from booking_policy import COUPON_POLICY
+
+        self.order.update({"cancellationPolicy": COUPON_POLICY})
         capture_payment(self.db, self.payment, "test", "trustkeyper", self.now)
         order = self.order.get().to_dict()
         self.assertEqual(order["status"], "cancelled")
@@ -214,6 +282,36 @@ class PaidDispatchEmulatorTest(unittest.TestCase):
         review = self.db.document(f"refundRequests/{self.order.id}").get().to_dict()
         self.assertEqual((review["amountPaise"], review["gatewayFeePaise"]), (9764, 236))
         self.assertFalse(self.db.document(f"refunds/{self.order.id}").get().exists)
+
+    def test_wash_evidence_and_approval_keep_payroll_switch_from_changing_earned_pay(self):
+        customer, customer_token = self.customer
+        captain, captain_token = self.captains[0]
+        self.make_captain(captain, activeJobCount=1)
+        self.order.update({
+            "customerId": customer, "captainId": captain, "status": "onTheWay", "paymentStatus": "captured",
+            "captainPayPaise": 9464, "slotStart": as_timestamp(self.now - 120), "slotEnd": as_timestamp(self.now + 3600),
+        })
+        self.assertIn(os.environ.get("STORAGE_EMULATOR_HOST"), ("http://127.0.0.1:9199", "http://localhost:9199"))
+        files = StorageEvidence(self.app)._bucket()
+
+        def call(name, token, data):
+            return post(f"{FUNCTIONS}/{name}", {"data": {"orderId": self.order.id, **data}},
+                        {"Authorization": f"Bearer {token}"})["result"]
+
+        call("updateWashProgress", captain_token, {"action": "arrived"})
+        for stage, action in (("before", "start"), ("after", "finish")):
+            for side in range(4):
+                path = f"orders/{self.order.id}/{captain}/{stage}_{side}.jpg"
+                files.blob(path).upload_from_string(b"synthetic-test-fixture-bytes", content_type="image/jpeg")
+                self.assertEqual(call("recordWashEvidence", captain_token, {"stage": stage, "side": side}), {"path": path})
+            call("updateWashProgress", captain_token, {"action": action})
+        self.assertEqual(self.order.get().get("status"), "photosReady")
+        self.db.document(f"captains/{captain}").update({"employment": "payroll"})
+        call("approveWash", customer_token, {})
+        call("rateWash", customer_token, {"stars": 5, "tags": ["On time"]})
+        earnings = self.db.document(f"earnings/{self.order.id}").get().to_dict()
+        self.assertEqual((earnings["status"], earnings["amount"]), ("approved", 9464))
+        self.assertEqual(self.order.get().get("rating"), 5)
 
     def test_legacy_topup_checks_confirmed_fees_and_credits_only_once(self):
         uid = "customer-topup-fixture"

@@ -112,6 +112,20 @@ def coupon_id(code):
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def coupon_balance(coupon, now):
+    available, reserved, spent, expired = (coupon.get("availablePaise"), coupon.get("reservedPaise", 0),
+                                          coupon.get("spentPaise", 0), coupon.get("expiredPaise", 0))
+    face = coupon.get("faceValuePaise")
+    expiry = coupon.get("expiresAt")
+    if not all(map(money, (face, available, reserved, spent, expired))) or face != available + reserved + spent + expired or not isinstance(expiry, datetime):
+        raise DomainError("failed-precondition", "This coupon needs support review.")
+    expiry_ms = round(seconds(expiry) * 1000)
+    if expiry_ms <= now:
+        expired += available
+        available = 0
+    return {"availablePaise": available, "reservedPaise": reserved, "spentPaise": spent, "expiredPaise": expired}, expiry_ms
+
+
 def migrate_legacy_value(db, uid, mode, now):
     config = operations_config(db)
     if config.get("paymentBalanceMode") != "refundCouponsV1" or config.get("refundCouponsReady") is not True:
@@ -200,18 +214,12 @@ def prepare_complete_coupon(db, tx, order_id, order, now, captured):
     coupon = coupon_ref.get(transaction=tx).to_dict() or {}
     if coupon.get("customerId") != customer_id or coupon.get("paymentMode") != order["paymentMode"] or coupon.get("expiresAt") != hold.get("expiresAt"):
         raise DomainError("failed-precondition", "The coupon reservation could not be confirmed.")
-    available, reserved, spent, expired = (coupon.get("availablePaise"), coupon.get("reservedPaise", 0),
-                                          coupon.get("spentPaise", 0), coupon.get("expiredPaise", 0))
-    face = coupon.get("faceValuePaise")
-    if not all(map(money, (face, available, reserved, spent, expired))) or face != available + reserved + spent + expired or not isinstance(coupon.get("expiresAt"), datetime):
-        raise DomainError("failed-precondition", "This coupon needs support review.")
+    balance, expiry = coupon_balance(coupon, now)
+    available, reserved, spent, expired = (balance["availablePaise"], balance["reservedPaise"], balance["spentPaise"], balance["expiredPaise"])
     amount = hold.get("heldPaise", hold["amountPaise"])
     if not money(amount) or not 0 < amount <= reserved:
         raise DomainError("failed-precondition", "The coupon reservation needs support review.")
-    stale = seconds(coupon["expiresAt"]) * 1000 <= now
-    if stale:
-        expired += available
-        available = 0
+    stale = expiry <= now
     if captured:
         spent += amount
     elif stale:

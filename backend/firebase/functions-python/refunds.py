@@ -94,6 +94,8 @@ def process_refund(db, providers, order_id, now, *, check_status=False):
         provider_error = isinstance(error, PaymentProviderError)
         invalid = isinstance(error, DomainError)
         rejected = provider_error and 400 <= error.status < 500 and error.status not in (409, 429)
+        error_code = error.code if provider_error else "VERIFICATION_FAILED" if invalid else "PROVIDER_ERROR"
+        error_status = error.status if provider_error else 0
         delay = min(3600, 300 * 2 ** min(refund["attempts"] - 1, 4))
 
         @firestore.transactional
@@ -104,8 +106,7 @@ def process_refund(db, providers, order_id, now, *, check_status=False):
             tx.update(ref, {
                 "status": "needsReview" if invalid else "retry", "leaseUntil": as_timestamp(0),
                 "nextAttemptAt": _DELETE if invalid else as_timestamp(now + delay),
-                "lastErrorCode": error.code if provider_error else "VERIFICATION_FAILED" if invalid else "PROVIDER_ERROR",
-                "lastErrorStatus": error.status if provider_error else 0, "updatedAt": _STAMP,
+                "lastErrorCode": error_code, "lastErrorStatus": error_status, "updatedAt": _STAMP,
             })
             tx.update(source, {
                 "refundStatus": "delayed", "refundIssue": "verificationFailed" if invalid else "providerRejected" if rejected else "providerUnavailable",

@@ -1,15 +1,23 @@
 """Callable and website contracts using fabricated data in Firebase emulators."""
 
+import io
 import json
 import os
+import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 import firebase_admin
 from firebase_admin import firestore
 
 from locations import document_hash
+from evidence import StorageEvidence
+from dispatch import as_timestamp
+from maintenance import activate_plan_visit
+from payroll import add_days, ist_day
+from retention import maintain_retention
 
 PROJECT = "demo-wheelio"
 FUNCTIONS = f"http://127.0.0.1:5001/{PROJECT}/asia-south1"
@@ -28,6 +36,7 @@ class AccountFunctionsTest(unittest.TestCase):
         if host not in ("localhost:8080", "127.0.0.1:8080") or auth_host not in ("localhost:9099", "127.0.0.1:9099"):
             raise RuntimeError("Run with the demo Auth and Firestore emulators.")
         app = firebase_admin.initialize_app(options={"projectId": PROJECT}, name="python-account-tests")
+        cls.app = app
         cls.addClassCleanup(firebase_admin.delete_app, app)
         cls.db = firestore.client(app)
         cls.clear_url = f"http://{host}/emulator/v1/projects/{PROJECT}/databases/(default)/documents"
@@ -52,6 +61,68 @@ class AccountFunctionsTest(unittest.TestCase):
         with self.assertRaises(HTTPError) as failed:
             self.call(name, data)
         self.assertEqual(json.load(failed.exception)["error"]["status"], status)
+
+    def test_booking_receipt_and_streamed_evidence_are_owner_scoped_and_single_use(self):
+        ref = self.db.document("orders/download-fixture")
+        ref.set({"customerId": "someone-else", "paymentStatus": "captured", "ref": "WK-FIXTURE"})
+        self.assert_callable_error("createBookingDocument", {"orderId": ref.id, "kind": "receipt"}, "PERMISSION_DENIED")
+        ref.update({"customerId": self.uid, "paymentMode": "test", "pricePaise": 12000})
+        receipt = self.call("createBookingDocument", {"orderId": ref.id, "kind": "receipt"})["url"]
+        with urlopen(receipt, timeout=15) as response:
+            self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+            self.assertEqual(response.headers.get_content_type(), "application/pdf")
+            self.assertIn(b"INR 120.00", response.read())
+        with self.assertRaises(HTTPError) as consumed:
+            urlopen(receipt, timeout=15)
+        self.assertEqual(consumed.exception.code, 403)
+        self.profile.update({"lastDocumentAt": firestore.DELETE_FIELD})
+        path = f"orders/{ref.id}/fixture.jpg"
+        StorageEvidence(self.app)._bucket().blob(path).upload_from_string(b"synthetic evidence", content_type="image/jpeg")
+        ref.update({"dispute": {"kind": "quality", "photos": [path]}})
+        bundle = self.call("createBookingDocument", {"orderId": ref.id, "kind": "evidence"})["url"]
+        with urlopen(bundle, timeout=15) as response:
+            self.assertEqual(response.headers.get_content_type(), "application/zip")
+            with ZipFile(io.BytesIO(response.read())) as archive:
+                self.assertEqual(archive.read("problem/1.jpg"), b"synthetic evidence")
+                self.assertIn(b"%PDF-1.4", archive.read("receipt.pdf"))
+                self.assertFalse(json.loads(archive.read("booking-record.json"))["callLogAvailable"])
+
+    def test_retention_cleans_closed_booking_media_and_preserves_open_dispute(self):
+        now = time.time()
+        closed = self.db.document("orders/closed-fixture")
+        disputed = self.db.document("orders/disputed-fixture")
+        for ref, status in ((closed, "approved"), (disputed, "disputed")):
+            ref.set({"status": status, "slotEnd": as_timestamp(now - 100 * 86400), "tower": "fixture"})
+            ref.collection("tracking").document("current").set({"location": {"latitude": 17, "longitude": 78}})
+        evidence = StorageEvidence(self.app)
+        media = f"orders/{closed.id}/fixture.jpg"
+        evidence._bucket().blob(media).upload_from_string(b"retention fixture", content_type="image/jpeg")
+        maintain_retention(self.db, evidence, now)
+        self.assertEqual(closed.get().get("mediaRetentionStatus"), "purged")
+        self.assertIsNone(evidence.metadata(media))
+        self.assertFalse(closed.collection("tracking").document("current").get().exists)
+        self.assertEqual(disputed.get().get("tower"), "fixture")
+        self.assertTrue(disputed.collection("tracking").document("current").get().exists)
+        purged_at = closed.get().get("mediaPurgedAt")
+        maintain_retention(self.db, evidence, now + 60)
+        self.assertEqual(closed.get().get("mediaPurgedAt"), purged_at)
+
+    def test_scheduled_visit_activates_held_payroll_captain_once(self):
+        now = time.time()
+        day = ist_day(now)
+        # Keep the visit within the 36 hour activation window across IST midnight.
+        if ist_day(now + 3600) != day:
+            day = add_days(day, 1)
+        self.db.document("config/operations").set({"bookingsEnabled": True})
+        captain = self.db.document("captains/payroll-held-fixture")
+        captain.set({"approved": True, "employment": "payroll", "activeJobCount": 1})
+        visit = self.db.document("orders/scheduled-visit-fixture")
+        visit.set({"status": "scheduled", "day": day, "startHour": 0, "endHour": 24,
+                   "paymentStatus": "captured", "captainId": captain.id})
+        self.assertEqual(activate_plan_visit(self.db, visit, now), "assigned")
+        self.assertEqual(activate_plan_visit(self.db, visit, now), "skip")
+        self.assertEqual(visit.get().get("status"), "onTheWay")
+        self.assertEqual(captain.get().get("activeJobCount"), 1)
 
     def test_push_preferences_and_role_scoped_token_cleanup(self):
         customer = "fixture-customer-token-0001"
@@ -131,3 +202,20 @@ class AccountFunctionsTest(unittest.TestCase):
         self.assertEqual(self.call("setBookingPhotoAi", {**fields, "enabled": True})["revision"], 1)
         self.assertEqual(self.call("setBookingPhotoAi", {**fields, "enabled": False})["revision"], 2)
         self.assert_callable_error("setBookingPhotoAi", {**fields, "enabled": True}, "ABORTED")
+
+    def test_captain_registration_and_role_deletion_preserve_customer_profile(self):
+        self.assertIn(os.environ.get("STORAGE_EMULATOR_HOST"), ("http://127.0.0.1:9199", "http://localhost:9199"))
+        self.profile.set({"name": "Fixture customer", "roles": ["customer"], "phone": "+919000000002"})
+        result = self.call("registerAccount", {"role": "captain", "name": "Fixture Captain"})
+        self.assertTrue(result["accountCreated"])
+        captain = self.db.document(f"captains/{self.uid}")
+        self.assertFalse(captain.get().get("approved"))
+        photo = f"profiles/{self.uid}/captain.jpg"
+        bucket = StorageEvidence(self.app)._bucket()
+        bucket.blob(photo).upload_from_string(b"synthetic account fixture", content_type="image/jpeg")
+        self.assertEqual(self.call("saveProfilePhoto", {"role": "captain", "remove": False})["path"], photo)
+        self.assertFalse(self.call("deleteOwnAccount", {"role": "captain", "confirm": True})["identityDeleted"])
+        self.assertFalse(captain.get().exists)
+        self.assertFalse(bucket.blob(photo).exists())
+        self.assertEqual(self.profile.get().get("roles"), ["customer"])
+        self.assertEqual(self.call("registerAccount", {"role": "customer"})["name"], "Fixture customer")

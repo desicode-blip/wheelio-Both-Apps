@@ -2,6 +2,7 @@
 
 from firebase_admin import firestore
 
+from booking_policy import service_failure_benefit
 from credits import (
     change_credits, credit_expiry, migrate_after_commit, money, prepare_complete_coupon,
     restore_wallet, valid_customer, wallet_ref,
@@ -18,13 +19,17 @@ from refunds import process_refund
 _STAMP = firestore.SERVER_TIMESTAMP
 _DELETE = firestore.DELETE_FIELD
 _EARNINGS = ("netGatewayV1", "netGatewayPlusPlatformV1")
-_COUPON_POLICY = {
-    "kind": "couponByTime", "creditMinutes": 5, "cutoffMinutes": 120, "lateCreditBps": 5000,
-    "earlyFeeRule": "gatewayOnly", "lateFeeRule": "percentThenFee", "useRule": "singleUse", "unusedRule": "forfeit",
-}
 
 
-def _earnings(order, fee):
+def platform_commission(base, points):
+    if not money(base) or not money(points) or points > 10000:
+        raise DomainError("failed-precondition", "The wash commission needs configuration review.")
+    return (int(base) * int(points) + 5000) // 10000
+
+
+def _earnings(order, fee, source="razorpay"):
+    if source == "test":
+        return {key: 0 for key in ("captainPayPaise", "gatewayFeePaise", "platformFeePaise") if key == "captainPayPaise" or key in order}
     policy = order.get("captainEarningsPolicy")
     if policy not in _EARNINGS or order.get("freeWashUsed"):
         return {}
@@ -35,38 +40,13 @@ def _earnings(order, fee):
         raise DomainError("failed-precondition", "The gateway is still confirming its fee. Check the payment again.")
     commission = 0
     if policy == "netGatewayPlusPlatformV1":
-        points = order.get("platformFeeBps")
-        if not money(points) or points > 10000:
-            raise DomainError("failed-precondition", "The wash commission needs configuration review.")
-        commission = (int(base) * int(points) + 5000) // 10000
+        commission = platform_commission(base, order.get("platformFeeBps"))
     if base < fee + commission:
         raise DomainError("failed-precondition", "The wash fees exceed its value. Contact support.")
     return {"captainPayPaise": base - fee - commission, "gatewayFeePaise": fee, "platformFeePaise": commission}
 
 
-def _service_failure(order):
-    policy = order.get("cancellationPolicy") or {}
-    kind = policy.get("kind")
-    cash = order["pricePaise"]
-    if kind == "couponByTime":
-        if any(policy.get(key) != value for key, value in _COUPON_POLICY.items()):
-            raise DomainError("failed-precondition", "The refund-coupon policy is not configured.")
-        coupon = 0 if order.get("couponReleased") else (order.get("couponReservedPaise") or 0)
-        fee = order.get("gatewayFeePaise", 0 if cash == 0 else None)
-        if not all(map(money, (cash, coupon, fee))) or fee > cash or not money(cash + coupon):
-            raise DomainError("failed-precondition", "The gateway fee or funding is still being verified. Please check again.")
-        return {"kind": "couponRequest", "phase": "serviceFailure", "couponPaise": cash + coupon - fee,
-                "paidValuePaise": cash + coupon, "gatewayFeePaise": fee, "cancellationFeePaise": 0}
-    if kind != "walletByTime":
-        return None
-    benefit = {"phase": "serviceFailure", "freeWashes": 0, "cashRefundPaise": 0, "feePaise": 0}
-    if order.get("freeWashUsed"):
-        return {**benefit, "kind": "walletRestored", "creditPaise": 0}
-    total = cash + (0 if order.get("walletReleased") else (order.get("creditUsedPaise") or 0))
-    return {**benefit, "kind": "credit", "creditPaise": total, "restoreReserved": False}
-
-
-def _refund_request(db, tx, ref, order, benefit, now):
+def prepare_refund_request(db, tx, ref, order, benefit, now, *, service_failure=False, reason="customerCancellation"):
     request = db.document(f"refundRequests/{ref.id}")
     if request.get(transaction=tx).exists:
         return lambda: None
@@ -86,7 +66,7 @@ def _refund_request(db, tx, ref, order, benefit, now):
             "paymentMerchant": order.get("paymentMerchant") or "trustkeyper", "amountPaise": amount,
             "paidValuePaise": paid, "gatewayFeePaise": benefit.get("gatewayFeePaise") if modern else order.get("gatewayFeePaise"),
             "calculation": "couponByTime" if modern else "savedHistoricalEntitlement",
-            "phase": benefit.get("phase") or "historical", "reason": "serviceUnavailable", "serviceFailure": True,
+            "phase": benefit.get("phase") or "historical", "reason": reason, "serviceFailure": service_failure,
             "status": status, "requestedAt": as_timestamp(now), "createdAt": as_timestamp(now), "updatedAt": _STAMP,
         })
         tx.update(ref, {"refundRequestId": request.id, "refundRequestStatus": status, "refundCouponAmountPaise": amount})
@@ -94,7 +74,7 @@ def _refund_request(db, tx, ref, order, benefit, now):
     return write
 
 
-def _plan_visits(db, ref, order, windows, payment_id, fee, now):
+def _plan_visits(db, ref, order, windows, payment_id, fee, now, source):
     plan = order["plan"]
     total, days = plan["pricePaise"], plan["dates"]
     count = len(days)
@@ -107,7 +87,7 @@ def _plan_visits(db, ref, order, windows, payment_id, fee, now):
     for index, day in enumerate(days):
         amount = amounts + (spare if index == 0 else 0)
         values = {"pricePaise": amount, "basePricePaise": amount}
-        earnings = _earnings({**order, **values}, fees + (fee_spare if index == 0 else 0))
+        earnings = _earnings({**order, **values}, fees + (fee_spare if index == 0 else 0), source)
         fields = {"captainPayPaise": order.get("captainPayPaise"), **values, **earnings,
                   "planId": ref.id, "planVisit": index + 1, "planVisits": count, "planPricePaise": total}
         if index == 0:
@@ -120,7 +100,7 @@ def _plan_visits(db, ref, order, windows, payment_id, fee, now):
             **base, **fields, **windows[0], "ref": f"WH-{uid[:8].upper()}", "requestIdentity": f"{order['requestIdentity']}:visit:{index}",
             "day": day, "slotStart": as_timestamp(start), "slotEnd": as_timestamp(end), "lastSlotEnd": as_timestamp(last_end),
             "retentionDueAt": as_timestamp(last_end + 90 * 86400), "slotKey": None,
-            "status": "scheduled", "paymentStatus": "captured", "paymentSource": "razorpay", "razorpayPaymentId": payment_id,
+            "status": "scheduled", "paymentStatus": "captured", "paymentSource": source, "razorpayPaymentId": payment_id,
             "capacityReserved": False, "captainId": None, "walletReserved": False, "walletReleased": False,
             "creditUsedPaise": 0, "creditReservedLots": [], "freeWashUsed": False, "evidence": {},
             "createdAt": as_timestamp(now), "updatedAt": as_timestamp(now),
@@ -128,8 +108,8 @@ def _plan_visits(db, ref, order, windows, payment_id, fee, now):
     return first, later
 
 
-def _settle_booking(db, tx, ref, order, config, payment_id, rejected, fee, now):
-    earnings = {} if rejected else _earnings(order, fee)
+def settle_booking(db, tx, ref, order, config, payment_id, rejected, fee, now, source="razorpay"):
+    earnings = {} if rejected else _earnings(order, fee, source)
     order = {**order, **earnings}
     uid, mode = order["customerId"], order["paymentMode"]
     pending = db.document(f"customerState/{uid}").get(transaction=tx)
@@ -145,9 +125,17 @@ def _settle_booking(db, tx, ref, order, config, payment_id, rejected, fee, now):
         and config.get("bookingsEnabled") is True and selected is not None
     )
     stamp_ms = round(now * 1000)
-    coupon_released, coupon_write = prepare_complete_coupon(db, tx, ref.id, order, stamp_ms, not rejected)
-    received = order["pricePaise"]
-    updates, later = _plan_visits(db, ref, order, windows, payment_id, fee, now) if reserve and order.get("plan") else ({}, [])
+    coupon_released, coupon_write = prepare_complete_coupon(db, tx, ref.id, order, stamp_ms, not rejected and (source != "coupon" or reserve))
+    if source in ("coupon", "test") and not reserve:
+        coupon_write()
+        tx.update(ref, {"status": "cancelled", "cancellationReason": "slotUnavailable",
+                        **({"couponReleased": True} if source == "coupon" else {}), "updatedAt": _STAMP})
+        if (pending.to_dict() or {}).get("pendingBookingId") == ref.id:
+            tx.set(pending.reference, {"pendingBookingId": None}, merge=True)
+        booking_event(tx, ref, "checkoutCancelled", reason="slotUnavailable")
+        return False
+    received = 0 if source == "test" else order["pricePaise"]
+    updates, later = _plan_visits(db, ref, order, windows, payment_id, fee, now, source) if reserve and order.get("plan") else ({}, [])
     order = {**order, **updates}
     lock = None
     write_offers = lambda: None
@@ -164,7 +152,7 @@ def _settle_booking(db, tx, ref, order, config, payment_id, rejected, fee, now):
         write_offers = prepare_offers(db, tx, ref.id, {**order, **booked}, config, now)
         updates.update({**booked, "bookedAt": as_timestamp(now)})
     else:
-        benefit = _service_failure(order) if not rejected else None
+        benefit = service_failure_benefit({**order, "paymentStatus": "captured"}) if not rejected else None
         cash_refund = not benefit and order["pricePaise"] > 0
         updates.update({
             "cancellationReason": "paymentMethodNotAllowed" if rejected else "slotUnavailable",
@@ -176,18 +164,19 @@ def _settle_booking(db, tx, ref, order, config, payment_id, rejected, fee, now):
             if benefit["kind"] == "couponRequest" or (
                 benefit["kind"] == "credit" and config.get("paymentBalanceMode") == "refundCouponsV1"
             ):
-                write_refund_request = _refund_request(db, tx, ref, order, benefit, now)
+                write_refund_request = prepare_refund_request(db, tx, ref, order, benefit, now, service_failure=True, reason="serviceUnavailable")
 
     touch_lock(tx, lock)
     coupon_write()
     status = "searching" if reserve else "cancelled"
     tx.update(ref, {
         **earnings, **updates, **({"couponReleased": True} if coupon_released else {}),
-        "status": status, "paymentStatus": "captured", "paymentSource": "razorpay", "razorpayPaymentId": payment_id,
+        "status": status, "paymentStatus": "captured", "paymentSource": source,
+        **({"razorpayPaymentId": payment_id} if payment_id is not None else {}),
         "capacityReserved": reserve, "nextPaymentCheckAt": _DELETE, "updatedAt": _STAMP,
     })
     tx.set(db.document(f"payments/{ref.id}"), {
-        "customerId": uid, "paymentId": payment_id, "source": "razorpay", "amount": received,
+        "customerId": uid, "paymentId": payment_id, "source": source, "amount": received,
         "currency": "INR", "status": "captured", "updatedAt": _STAMP,
     })
     if (pending.to_dict() or {}).get("pendingBookingId") == ref.id:
@@ -207,6 +196,7 @@ def _settle_booking(db, tx, ref, order, config, payment_id, rejected, fee, now):
     write_offers()
     for visit_ref, visit in later:
         tx.set(visit_ref, visit)
+    return True
 
 
 def capture_wallet_topup(db, payment, mapping, mode, merchant, now):
@@ -301,7 +291,7 @@ def capture_payment(db, payment, mode, merchant, now):
         fee = payment.get("fee")
         if order.get("captainEarningsPolicy") in _EARNINGS and accepted and (not money(fee) or fee > order["pricePaise"]):
             raise DomainError("failed-precondition", "The payment provider is still confirming its fee. Check this payment again.")
-        _settle_booking(db, tx, ref, order, config, payment_id, not accepted, fee, now)
+        settle_booking(db, tx, ref, order, config, payment_id, not accepted, fee, now)
         return legacy_customer
 
     uid = capture(db.transaction())
