@@ -19,8 +19,8 @@ from availability import IST, get_availability
 from geohash import encode, query_bounds
 from locations import DomainError, check_service_address, match_service_location
 from places import GooglePlaces, search_places, select_place
+from test_account_actions import PROJECT, clear_firestore
 
-PROJECT = "demo-wheelio"
 TOKEN = "0123456789abcdef0123456789abcdef"
 ORIGIN = {"latitude": 17.4, "longitude": 78.35}
 
@@ -67,8 +67,7 @@ class DiscoveryEmulatorTest(unittest.TestCase):
         firebase_admin.delete_app(cls.app)
 
     def setUp(self):
-        with urlopen(Request(self.clear_url, method="DELETE"), timeout=8):
-            pass
+        clear_firestore(self.clear_url)
         self.society = {"id": "test-society", "name": "Example Building", "area": "Example Area", "city": "Hyderabad", "pincode": "500001", "active": True, "location": ORIGIN, "serviceRadiusMetres": 250}
         self.config = {"bookingsEnabled": True, "societies": [self.society], "maps": {"places": {"enabled": True, "dailyLimit": 1}}, "paymentMode": "test", "slotWindows": [{"startHour": 10, "endHour": 12}]}
         self.db.document("config/operations").set(self.config)

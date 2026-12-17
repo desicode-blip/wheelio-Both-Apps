@@ -29,6 +29,19 @@ def post(url, data, headers=None):
         return json.load(response)
 
 
+def clear_firestore(url):
+    """Wait for an in-flight emulator trigger to release its write lock."""
+    for attempt in range(7):
+        try:
+            with urlopen(Request(url, method="DELETE"), timeout=8):
+                return
+        except HTTPError as error:
+            if error.code != 409 or attempt == 6:
+                raise
+            error.close()
+            time.sleep(0.1 * 2 ** attempt)
+
+
 class AccountFunctionsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -49,8 +62,7 @@ class AccountFunctionsTest(unittest.TestCase):
         cls.uid, cls.id_token = account["localId"], account["idToken"]
 
     def setUp(self):
-        with urlopen(Request(self.clear_url, method="DELETE"), timeout=8):
-            pass
+        clear_firestore(self.clear_url)
         self.profile = self.db.document(f"users/{self.uid}")
         self.profile.set({"customerPushEnabled": False, "captainPushEnabled": True, "roles": ["customer", "captain"]})
 

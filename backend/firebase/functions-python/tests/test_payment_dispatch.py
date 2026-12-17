@@ -27,7 +27,7 @@ from locations import DomainError
 from payment_capture import capture_payment, check_payment
 from razorpay import Razorpay
 from refunds import process_refund
-from test_account_actions import FUNCTIONS, PROJECT, post
+from test_account_actions import FUNCTIONS, PROJECT, clear_firestore, post
 from wallet_topup import create_wallet_topup
 
 _SECRET = "local-razorpay-fixture"
@@ -124,8 +124,7 @@ class PaidDispatchEmulatorTest(unittest.TestCase):
         return account["localId"], account["idToken"]
 
     def setUp(self):
-        with urlopen(Request(self.clear_url, method="DELETE"), timeout=8):
-            pass
+        clear_firestore(self.clear_url)
         self.now = time.time()
         self.day = (datetime.now(IST).date() + timedelta(days=1)).isoformat()
         self.window = {"startHour": 10, "endHour": 12}

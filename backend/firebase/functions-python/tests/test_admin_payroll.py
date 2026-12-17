@@ -6,13 +6,12 @@ import time
 import unittest
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 import firebase_admin
 from firebase_admin import firestore
 
 from payroll import add_days, ist_day
-from test_account_actions import FUNCTIONS, PROJECT, post
+from test_account_actions import FUNCTIONS, PROJECT, clear_firestore, post
 
 
 class AdminPayrollTest(unittest.TestCase):
@@ -36,8 +35,7 @@ class AdminPayrollTest(unittest.TestCase):
         cls.token = sign_in["idToken"]
 
     def setUp(self):
-        with urlopen(Request(self.clear_url, method="DELETE"), timeout=8):
-            pass
+        clear_firestore(self.clear_url)
         self.reviewers = self.db.document("privateConfig/captainReviewers")
         self.reviewers.set({"emails": [self.email]})
         self.config = self.db.document("config/operations")

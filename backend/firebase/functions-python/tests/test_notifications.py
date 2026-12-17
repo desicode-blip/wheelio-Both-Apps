@@ -4,15 +4,13 @@ import os
 import time
 import unittest
 from datetime import UTC, datetime, timedelta
-from urllib.request import Request, urlopen
 
 import firebase_admin
 from firebase_admin import firestore, messaging
 
 from locations import document_hash
 from notifications import order_notices, push_tone, save_job_offer, send_inbox_push
-
-PROJECT = "demo-wheelio"
+from test_account_actions import PROJECT, clear_firestore
 
 
 class NotificationPolicyTest(unittest.TestCase):
@@ -46,8 +44,7 @@ class NotificationEmulatorTest(unittest.TestCase):
         cls.db = firestore.client(app)
 
     def setUp(self):
-        with urlopen(Request(self.clear_url, method="DELETE"), timeout=8):
-            pass
+        clear_firestore(self.clear_url)
 
     def test_order_and_offer_events_write_inbox_entries(self):
         end = datetime.now(UTC) + timedelta(minutes=5)
