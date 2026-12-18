@@ -4,7 +4,7 @@ The Customer app, Captain app, admin portal and website share a Firebase Functio
 
 ## Current coverage
 
-The Python [entry point](main.py) exports the same 112 function names as the Node baseline at `d57bd47`. The app callables, private HTTP routes, Firestore triggers and scheduled jobs use the existing payloads, collection paths and regional addresses.
+The Python [entry point](main.py) exports the same 112 function names as the Node baseline at `d57bd47`, plus five for the separate app databases (18 Dec 2026, [docs](../../../docs/APP-DATABASES.md)): `mirrorAppDatabases`, `mirrorAppOrderChildren`, `copyCustomerNameBack`, `setAppDatabases`, `startAppDatabases`. The app callables, private HTTP routes, Firestore triggers and scheduled jobs use the existing payloads, collection paths and regional addresses.
 
 | Area | Python handlers | Evidence |
 | --- | --- | --- |
@@ -20,6 +20,16 @@ The Python [entry point](main.py) exports the same 112 function names as the Nod
 | Account lifecycle, onboarding and wash | Registration, role cleanup, Captain onboarding, wash progress, photo consent and optional AI | [account_lifecycle.py](account_lifecycle.py), [captain_enrollment.py](captain_enrollment.py), [wash.py](wash.py), [photo_workflows.py](photo_workflows.py) |
 | Admin and payroll | Approved Google reviewer access, dashboards, invitations, pricing, reviews, payroll calendars and billing | [reviewer.py](reviewer.py), [admin_people.py](admin_people.py), [admin_pricing.py](admin_pricing.py), [admin_reviews.py](admin_reviews.py), [payroll.py](payroll.py) |
 | Booking documents and schedules | One-use receipts and evidence bundles, retention, payment recovery, job sweeps and review deadlines | [booking_documents.py](booking_documents.py), [maintenance.py](maintenance.py), [retention.py](retention.py) |
+
+## Parity with the Node tests
+
+[python-parity](../python-parity/) runs the existing Node backend tests (`backend/firebase/*.test.mjs`) against these Python handlers: `service-shim.mjs` replaces the Node service class and sends every call to [bridge.py](../python-parity/bridge.py), which calls the Python callable with the test's clock, auth and fakes. From the repository root:
+
+```bash
+bash backend/firebase/python-parity/run.sh payroll.test.mjs app-dispatch.test.mjs service.test.mjs
+```
+
+18 Dec 2026 result: all suites pass apart from test-only differences listed in `PROJECT_CONTEXT.md`.
 
 ## Run the emulator tests
 

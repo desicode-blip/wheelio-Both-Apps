@@ -13,7 +13,7 @@ import 'checkout_flow.dart';
 import 'photo_review_flow.dart';
 import 'apns_readiness.dart';
 import 'account_deletion.dart';
-import 'backend.dart' show kycUploadError;
+import 'backend.dart' show kycUploadError, AppDatabase;
 
 import 'checkout_stub.dart'
     if (dart.library.io) 'checkout_native.dart'
@@ -29,7 +29,7 @@ class WashKrewRuntime {
 
 class LiveBackend {
   late final auth = FirebaseAuth.instance;
-  late final db = FirebaseFirestore.instance;
+  late final db = AppDatabase.instance;
   late final functions = FirebaseFunctions.instanceFor(region: 'asia-south1');
   late final storage = FirebaseStorage.instance;
   late final PhoneOtpSession _phoneOtp = PhoneOtpSession(auth);

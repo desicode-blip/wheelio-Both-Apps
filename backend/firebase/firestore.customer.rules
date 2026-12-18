@@ -1,0 +1,42 @@
+rules_version = '2';
+// Customer app database (18 Dec 2026). The Python backend copies the Customer app's
+// own data here from the master database; the app only reads it. The one app write is
+// the customer's own name, which the backend copies back to the master.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function text(value, min, max) { return value is string && value.size() >= min && value.size() <= max; }
+    function ownOrder(orderId) {
+      return request.auth != null && get(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid;
+    }
+    match /availabilitySignals/current { allow get: if request.auth != null; allow list, write: if false; }
+    match /config/operations { allow read: if true; allow write: if false; }
+    match /orders/{orderId} {
+      allow read: if request.auth != null && resource.data.customerId == request.auth.uid;
+      allow write: if false;
+      match /events/{event} { allow read: if ownOrder(orderId); allow write: if false; }
+      match /tracking/{tracking} { allow read: if ownOrder(orderId); allow write: if false; }
+    }
+    match /wallets/{walletId} { allow read: if request.auth != null && walletId in [request.auth.uid + '_test', request.auth.uid + '_live']; allow write: if false; }
+    match /walletTopups/{topupId} { allow read: if request.auth != null && resource.data.customerId == request.auth.uid; allow write: if false; }
+    match /coupons/{couponId} { allow read: if request.auth != null && resource.data.customerId == request.auth.uid; allow write: if false; }
+    match /addressRequests/{requestId} { allow read: if request.auth != null && resource.data.customerId == request.auth.uid; allow write: if false; }
+    match /notifications/{notificationId} { allow read: if request.auth != null && resource.data.recipientId == request.auth.uid; allow write: if false; }
+    match /payments/{orderId} { allow read: if request.auth != null && resource.data.customerId == request.auth.uid; allow write: if false; }
+    match /refunds/{orderId} { allow read: if request.auth != null && resource.data.customerId == request.auth.uid; allow write: if false; }
+    match /supportTickets/{ticketId} { allow read: if request.auth != null && resource.data.customerId == request.auth.uid; allow write: if false; }
+    match /users/{uid} {
+      allow read: if owner(uid);
+      allow update: if owner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'customerName', 'updatedAt'])
+        && resource.data.get('deletingRole', '') != 'customer'
+        && !('customer' in resource.data.get('deletedRoles', {}))
+        && resource.data.get('deletionStatus', '') == ''
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['customerName']) || request.resource.data.customerName == request.resource.data.name)
+        && text(request.resource.data.name, 2, 80)
+        && request.resource.data.updatedAt == request.time;
+      allow create, delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

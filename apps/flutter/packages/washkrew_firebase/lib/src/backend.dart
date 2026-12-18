@@ -37,12 +37,42 @@ class WashKrewFirebase {
         appVerificationDisabledForTesting: true,
       );
       FirebaseFirestore.instance.useFirestoreEmulator(host, 8080);
+      for (final id in const ['customer', 'captain']) {
+        FirebaseFirestore.instanceFor(app: Firebase.app(), databaseId: id).useFirestoreEmulator(host, 8080);
+      }
       FirebaseFunctions.instanceFor(
         region: 'asia-south1',
       ).useFunctionsEmulator(host, 5001);
       await FirebaseStorage.instance.useStorageEmulator(host, 9199);
     }
     if (kIsWeb) await FirebaseAuth.instance.setPersistence(Persistence.LOCAL);
+    await AppDatabase.choose(captain: captain);
+  }
+}
+
+/// 18 Dec 2026 (Aman): the Customer and Captain apps each read their own Firestore
+/// database ("customer" / "captain"), which the backend fills from its master
+/// database. The switch is config/operations.appDatabases.enabled in the master, so
+/// it can be turned on or back off without new app builds. Until it is on, or if the
+/// master cannot be reached at start, the app reads the master as before.
+class AppDatabase {
+  static String id = '(default)';
+  static FirebaseFirestore get instance => id == '(default)'
+      ? FirebaseFirestore.instance
+      : FirebaseFirestore.instanceFor(app: Firebase.app(), databaseId: id);
+
+  static Future<void> choose({required bool captain}) async {
+    final wanted = captain ? 'captain' : 'customer';
+    try {
+      final config = await FirebaseFirestore.instance
+          .doc('config/operations')
+          .get()
+          .timeout(const Duration(seconds: 6));
+      final setting = config.data()?['appDatabases'];
+      if (setting is Map && setting['enabled'] == true) id = wanted;
+    } catch (_) {
+      // Keep the master database: it always holds every record.
+    }
   }
 }
 

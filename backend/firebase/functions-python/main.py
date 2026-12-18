@@ -13,6 +13,7 @@ from firebase_functions import firestore_fn, https_fn, options, scheduler_fn
 from firebase_functions.params import SecretParam
 
 import account_actions
+import app_databases
 import admin_people
 import admin_pricing
 import admin_reviews
@@ -885,3 +886,49 @@ def _signal_availability(db):
         signal(db, tx)
 
     update(db.transaction())
+
+
+# 18 Dec 2026 (Aman): separate Customer and Captain app databases. The master
+# "(default)" stays the backend's source of truth; these copy each app its data.
+@firestore_fn.on_document_written(document="{collection}/{docId}", max_instances=10, timeout_sec=120)
+def mirrorAppDatabases(event):
+    collection = event.params["collection"]
+    if collection not in app_databases.MIRRORED:
+        return
+    db = firestore.client()
+    path = f"{collection}/{event.params['docId']}"
+    app_databases.mirror_document(db, path)
+    if collection == "orders":
+        before = event.data.before.to_dict() if event.data.before else None
+        after = event.data.after.to_dict() if event.data.after else None
+        if (before or {}).get("captainId") != (after or {}).get("captainId"):
+            app_databases.mirror_order_children(db, event.params["docId"])
+
+
+@firestore_fn.on_document_written(document="orders/{orderId}/{child}/{childId}", max_instances=10, timeout_sec=60)
+def mirrorAppOrderChildren(event):
+    if event.params["child"] not in app_databases.ORDER_CHILDREN:
+        return
+    app_databases.mirror_document(firestore.client(), f"orders/{event.params['orderId']}/{event.params['child']}/{event.params['childId']}")
+
+
+@firestore_fn.on_document_updated(document="users/{uid}", database=app_databases.CUSTOMER)
+def copyCustomerNameBack(event):
+    after = event.data.after.to_dict() if event.data.after else None
+    app_databases.copy_name_back(firestore.client(), event.params["uid"], after)
+
+
+@https_fn.on_call(cors=_CORS, invoker="private", timeout_sec=540, memory=options.MemoryOption.MB_512)
+def setAppDatabases(request: https_fn.CallableRequest):
+    def handle(db, reviewer, data, now):
+        enabled = data.get("enabled")
+        if not isinstance(enabled, bool):
+            raise DomainError("invalid-argument", "Choose on or off.")
+        return app_databases.switch(db, enabled, reviewer.get("email") if isinstance(reviewer, dict) else str(reviewer), now)
+
+    return _operator_call(request, handle, fresh=True)
+
+
+@scheduler_fn.on_schedule(schedule="every 30 minutes", timeout_sec=540, memory=options.MemoryOption.MB_512)
+def startAppDatabases(event):
+    app_databases.first_switch_on(firestore.client(), time.time())

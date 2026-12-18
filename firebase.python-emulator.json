@@ -5,10 +5,11 @@
     "runtime": "python313",
     "ignore": ["venv", "**/__pycache__", ".git", ".secret.local", "firebase-debug.log", "tests"]
   }],
-  "firestore": {
-    "rules": "backend/firebase/firestore.rules",
-    "indexes": "backend/firebase/firestore.indexes.json"
-  },
+  "firestore": [
+    { "database": "(default)", "rules": "backend/firebase/firestore.rules", "indexes": "backend/firebase/firestore.indexes.json" },
+    { "database": "customer", "rules": "backend/firebase/firestore.customer.rules", "indexes": "backend/firebase/firestore.customer.indexes.json" },
+    { "database": "captain", "rules": "backend/firebase/firestore.captain.rules", "indexes": "backend/firebase/firestore.captain.indexes.json" }
+  ],
   "storage": {"rules": "backend/firebase/storage.rules"},
   "emulators": {
     "auth": {"port": 9099},

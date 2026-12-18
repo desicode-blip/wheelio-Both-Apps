@@ -19,8 +19,17 @@ files (`context/01-PROJECT-CONTEXT.md`, `02-SYSTEM-DESIGN.md`, `03-JOURNEYS.md`)
 - **Apps:** Flutter `apps/flutter/customer`, `apps/flutter/captain` (Captain source 1.0.9+14).
 - **Admin portal:** `apps/admin/public` (plain ES modules), live at
   https://wheelio-apps.web.app/admin/. Old view frozen at `/admin/classic/`.
-- **Backend:** `backend/firebase/functions/src` (Functions v2). Admin callables require a
-  reviewer email in `privateConfig/captainReviewers`.
+- **Backend:** Python 3.13, `backend/firebase/functions-python` (Ajay's migration, 16-17 Dec
+  2026; `firebase.json` deploys it as codebase `wheelio`). Same 112 function names and payloads
+  as the old Node code, plus the app-database functions below. `backend/firebase/functions/src`
+  (Node) stays only as the reference the parity tests compare against; it is not deployed.
+  Admin callables require a reviewer email in `privateConfig/captainReviewers`.
+- **Databases (18 Dec 2026, Aman chose "two app databases, backend copies"):** Firestore
+  `(default)` = master (backend + admin). `customer` and `captain` = one per app, filled by
+  `mirrorAppDatabases` / `mirrorAppOrderChildren` (`functions-python/app_databases.py`); each
+  app reads only its own once `config/operations.appDatabases.enabled` is true (falls back to
+  the master otherwise). Rules: `firestore.customer.rules`, `firestore.captain.rules`. Details:
+  `docs/APP-DATABASES.md`.
 - **Business mode:** `config/operations.operatingModel` = `payroll` (live).
 
 ## 2. How admin and the Captain app stay in sync (payroll)
@@ -62,8 +71,8 @@ files (`context/01-PROJECT-CONTEXT.md`, `02-SYSTEM-DESIGN.md`, `03-JOURNEYS.md`)
 - Late jobs: Smart plan still places jobs that run past the customer's window but names them
   (A07); Aman's rule is "counts if done the same day".
 - Billing is calendar-month (A16 partly done: overpay and duplicate UPI ref blocked).
-- Per-Captain salary ledger (A17) not built. Three separate databases (A05) not done; one
-  Firestore by design for now.
+- Per-Captain salary ledger (A17) not built. Separate app databases (A05): built 18 Dec as
+  master + `customer` + `captain` (see section 1).
 - The planner and payments pages still create jobs/bills when opened (A11).
 
 ## 5. Session history (append only)
@@ -126,3 +135,32 @@ files (`context/01-PROJECT-CONTEXT.md`, `02-SYSTEM-DESIGN.md`, `03-JOURNEYS.md`)
 - Captain app 1.0.14 (19). The Customer app is unchanged.
 - Ajay notes: `docs/AJAY-CHANGES-2026-12-16.md`.
 - Tests: backend 342/342; admin DOM and browser tests pass.
+
+### 16-17 Dec 2026, Ajay (commits `566f07f`, `bd4c239`, `f37e865`, `751cb79` on `staging`)
+- Ported the whole Functions backend to Python (`backend/firebase/functions-python`, 112
+  functions, 36 emulator tests) and pointed `firebase.json` at it. Entry recorded by Claude on
+  18 Dec from the git history.
+
+### 18 Dec 2026, Claude (thread "Complete Python backend migration")
+- Aman: check Ajay's Python migration for gaps against everything we built, the whole backend
+  must be Python, and create separate databases for the two apps.
+- Parity check: `backend/firebase/python-parity/` runs our existing Node backend tests against
+  the Python handlers (bridge.py calls the deployed Python callables with the test's clock,
+  fakes and auth). Results on staging `751cb79` + this work: payroll, payroll month/sync, app
+  dispatch, monthly plans, admin customers, area pricing, Captain review, release policy,
+  vehicle care, coupons, design suite: all pass except test-only differences (Python is
+  stricter on photo paths and identity session ids, exactly as the apps send them; some old
+  tests used an in-memory database or Node-only internals). Core booking suite
+  `service.test.mjs`: 110/110. Admin people (Add Captain/customer + first sign-in, emulator
+  copy `python-parity/admin-people.parity.test.mjs`): 12/12. Not checked through the bridge: 7
+  AI photo-review race tests (they interleave two calls inside one fake).
+- No Python logic gaps found in the payroll, admin, dispatch or booking flows we built.
+- Built the app databases (Aman's pick): `app_databases.py`, triggers `mirrorAppDatabases`,
+  `mirrorAppOrderChildren`, `copyCustomerNameBack` (Customer app's own name edit goes back to
+  the master), callable `setAppDatabases` (admin on/off, copies everything first) and schedule
+  `startAppDatabases` (first time only: copies everything, then turns it on). Apps:
+  `AppDatabase` in `washkrew_firebase/src/backend.dart` picks the database at start.
+- Tests: Python emulator suite 41/41 (incl. `tests/test_app_databases.py`, which also checks
+  the live triggers in the emulator).
+- Mac session (phone-install thread) separately ported the owner tools (`operations.cjs`,
+  `operator.cjs`, photo-check scripts) to Python; merged here once pushed.
