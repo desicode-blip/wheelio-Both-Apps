@@ -94,8 +94,9 @@ export function snapAt(y, zoom, endMinute) {
  *  onDrop(ids, minute, exact): a drop; exact is true for a 15-minute slot
  *  want(): the dragged job's customer window {start, end} in minutes, or null
  *  scroll: {get(), set(minuteAtTop)} remembers where this calendar was scrolled
+ *  onSlotClick(minute): a click on an empty time (15-minute steps); 18 Dec 2026, Aman: new order there
  */
-export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderCard, previewMinute, onDrop, onZoomChange, scroll, ids, want = () => null}) {
+export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderCard, previewMinute, onDrop, onZoomChange, scroll, ids, want = () => null, onSlotClick = null}) {
   const timeline = h('div', {className: 'timeline', style: `--minutes:${endMinute - BASE_MINUTE}`});
   const scroller = h('div', {className: 'timeline-scroll'}, timeline);
   const chipUp = h('div', {className: 'want-chip up', hidden: true}, h('span', {}));
@@ -260,6 +261,22 @@ export function createLane({h, col, jobs, endMinute, canDrop, fixedZoom, renderC
       if (!canDrop || !w) return;
       onDrop(ids(e), w.start, true);
     });
+  }
+  // 18 Dec 2026 (Aman): pointing at an empty time shows "+ New order 7:15 AM"; a click opens the form there.
+  if (onSlotClick && canDrop) {
+    const hover = h('div', {className: 'slot-hover', hidden: true, 'aria-hidden': 'true'}, h('span', {}));
+    timeline.append(hover);
+    const slotAt = e => { const raw = minuteAt(e.clientY - topOf(), zoom, k); return Math.max(BASE_MINUTE, Math.min(endMinute - 15, Math.floor(raw / 15) * 15)); };
+    const onEmpty = e => !e.target.closest?.('.cal-job, .drop-ghost, .want-band');
+    timeline.addEventListener('mousemove', e => {
+      if (!ghost.hidden || !onEmpty(e)) { hover.hidden = true; return; }
+      const m = slotAt(e);
+      hover.hidden = false; hover.firstChild.textContent = `+ New order ${label(m)}`;
+      hover.style.top = px(yOf(m, zoom, k)); hover.style.height = px(Math.max(18, yOf(m + 15, zoom, k) - yOf(m, zoom, k)));
+    });
+    timeline.addEventListener('mouseleave', () => { hover.hidden = true; });
+    timeline.addEventListener('click', e => { if (!onEmpty(e)) return; hover.hidden = true; onSlotClick(slotAt(e)); });
+    timeline.classList.add('clickable');
   }
   scroller.addEventListener('scroll', () => { scroll.set(Math.round(minuteAt(scroller.scrollTop, zoom, k))); refreshWant(); }, {passive: true});
   const restore = () => { scroller.scrollTop = Math.max(0, yOf(scroll.get(), zoom, k)); };

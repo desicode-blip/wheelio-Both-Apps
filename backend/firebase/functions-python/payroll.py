@@ -213,7 +213,7 @@ def list_bills(db, data):
     for row in active:
         customer = row.to_dict()
         identifier = f"{row.id}_{month}"
-        if customer.get("startDate", "") > end or identifier in existing:
+        if customer.get("startDate", "") > end or identifier in existing or (one_time(customer) and not customer.get("startDate", "").startswith(month)):
             continue
         try:
             db.document(f"payrollBills/{identifier}").create({
@@ -356,7 +356,7 @@ def _job_fields(config, uid, customer, vehicle, day):
         "vehicleKind": vehicle["vehicleKind"], "vehicleName": vehicle.get("name") or vehicle["vehicleKind"], "plate": vehicle["plate"],
         "societyId": customer.get("societyId"), "societyName": customer["societyName"], "tower": " · ".join(filter(None, (customer.get("tower"), customer.get("flat")))),
         "floor": vehicle.get("floor") or "", "parking": vehicle.get("parking") or "", "note": customer.get("notes") or "",
-        "washKind": plan["washKind"], "day": day, "startHour": plan["startHour"], "endHour": plan["endHour"], "planWeekdays": plan["weekdays"],
+        "washKind": plan["washKind"], "day": day, "startHour": plan["startHour"], "endHour": plan["endHour"], "planWeekdays": plan["weekdays"], "oneTime": plan.get("oneTime") is True,
         "slotStart": as_timestamp(start), "slotEnd": as_timestamp(finish), "lastSlotEnd": as_timestamp(finish),
         "workdayEndAt": as_timestamp(_midnight(day) + _workday_end(config, society, {}) * 3600), "retentionDueAt": as_timestamp(finish + 90 * 86400),
         "evidence": {}, "capacityReserved": False, "createdAt": _STAMP, "updatedAt": _STAMP,
@@ -441,8 +441,21 @@ def _plan_one(db, tx, ref, captain_id, planned_minute, by, *, sibling=False):
     return True
 
 
+def one_time(customer):
+    """18 Dec 2026 (Aman): a one-time job is washed once, on its start date, and billed once."""
+    return (customer.get("plan") or {}).get("oneTime") is True
+
+
+def washes_on(customer, day):
+    if customer.get("startDate", "") > day:
+        return False
+    if one_time(customer):
+        return customer.get("startDate") == day
+    return date.fromisoformat(day).isoweekday() in (customer.get("plan") or {}).get("weekdays", [])
+
+
 def _generate_customer_day(db, config, uid, customer, day):
-    if customer.get("status") != "active" or customer.get("startDate", "") > day or date.fromisoformat(day).isoweekday() not in (customer.get("plan") or {}).get("weekdays", []):
+    if customer.get("status") != "active" or not washes_on(customer, day):
         return 0
     created = 0
     for vehicle in customer.get("vehicles") or []:
@@ -545,16 +558,19 @@ def save_customer(db, reviewer, data, now):
         "parking": _text(vehicle.get("parking"), 60, "the parking slot"), "floor": _text(vehicle.get("floor"), 30, "the parking floor"),
     } for vehicle in vehicles]
     plan = data.get("plan") or {}
-    weekdays = plan.get("weekdays")
+    once = plan.get("oneTime") is True
+    weekdays = [date.fromisoformat(first).isoweekday()] if once else plan.get("weekdays")
     if not isinstance(weekdays, list) or not weekdays or any(not whole_number(day) or not 1 <= day <= 7 for day in weekdays):
         raise DomainError("invalid-argument", "Choose the wash days.")
+    if once and first < ist_day(now) and not data.get("id"):
+        raise DomainError("invalid-argument", "A one-time job needs today or a later date.")
     start, end = plan.get("startHour"), plan.get("endHour")
     if not whole_number(start) or not whole_number(end) or not 0 <= start < end <= 24:
         raise DomainError("invalid-argument", "Choose a valid time window.")
     values = {"name": bounded_text(data.get("name"), 2, 80, "the name"), "phone": normal_phone(data.get("phone")),
               "societyId": society.get("id"), "societyName": society.get("name") or bounded_text(data.get("societyName"), 2, 100, "the society"),
               "vehicles": vehicles, "plan": {"weekdays": sorted(set(weekdays)), "startHour": start, "endHour": end,
-                                            "washKind": bounded_text(plan.get("washKind", "wetOutside"), 2, 40, "the wash type")},
+                                            "washKind": bounded_text(plan.get("washKind", "wetOutside"), 2, 40, "the wash type"), "oneTime": once},
               "monthlyPricePaise": amount, "startDate": first, "status": status, "updatedBy": reviewer["email"], "updatedAt": _STAMP}
     for key, limit, label in (("tower", 40, "the tower"), ("flat", 40, "the flat"), ("area", 120, "the area"), ("city", 80, "the city"),
                               ("pincode", 6, "the pincode"), ("packageName", 80, "the package"), ("notes", 1000, "the notes")):
@@ -579,7 +595,39 @@ def save_customer(db, reviewer, data, now):
     counts = _reconcile_customer(db, uid, values, config, today) if data.get("id") else {"updated": 0, "removed": 0}
     customer = ref.get().to_dict()
     created = sum(_generate_customer_day(db, config, uid, customer, add_days(today, offset)) for offset in range(31))
-    return {"id": uid, **counts, "created": created}
+    placed = _place_new_jobs(db, reviewer, uid, customer, data.get("placeOn"), first)
+    return {"id": uid, **counts, "created": created, **placed}
+
+
+def _place_new_jobs(db, reviewer, uid, customer, place_on, day):
+    """18 Dec 2026 (Aman): an order made by clicking a time on a Captain's calendar lands there.
+    Every vehicle's job on that day goes to that Captain, 20 minutes apart from the clicked time;
+    a repeating customer's later visits follow the same Captain and time."""
+    if not isinstance(place_on, dict) or not place_on.get("captainId"):
+        return {}
+    captain_id = doc_id(place_on["captainId"], "Captain")
+    minute = place_on.get("minute")
+    if not whole_number(minute) or not 0 <= minute <= 1439:
+        raise DomainError("invalid-argument", "Choose a time on the calendar.")
+    placed, problems = 0, []
+    for index, vehicle in enumerate(customer.get("vehicles") or []):
+        ref = db.document(f"orders/{_job_id(uid, vehicle['plate'], day)}")
+        if not ref.get().exists:
+            continue
+        at = min(minute + 20 * index, 1439)
+
+        @firestore.transactional
+        def plan(tx):
+            return _plan_one(db, tx, ref, captain_id, at, reviewer["email"])
+
+        try:
+            plan(db.transaction())
+            placed += 1
+            if not one_time(customer):
+                assign_series(db, ref, captain_id, at, reviewer["email"])
+        except DomainError as error:
+            problems.append(str(error))
+    return {"placed": placed, "placeProblems": problems}
 
 
 def _reconcile_customer(db, uid, customer, config, today):
@@ -601,7 +649,7 @@ def _reconcile_customer(db, uid, customer, config, today):
             vehicle = vehicles.get(plate_key(order.get("plate") or ""))
             day = order["day"]
             keep = customer["status"] == "active" and vehicle and (order.get("carriedFrom") or (
-                customer["startDate"] <= day and date.fromisoformat(day).isoweekday() in customer["plan"]["weekdays"]
+                washes_on(customer, day)
             ))
             if not keep:
                 previous = _if_present(db, "captains", order.get("captainId"), tx)
@@ -740,7 +788,7 @@ def _planner_job(snapshot, captains, config):
     result = {"id": snapshot.id, **{key: order.get(key) for key in keys}, "customerName": order.get("customerFirstName"),
               "source": "app" if app else "plan", "arrivedAt": millis(order.get("arrivedAt")), "finishedAt": millis(order.get("finishedAt")),
               "lateAlerted": order.get("lateAlerted") is True, "level": parking_level(order.get("parking")),
-              "recurring": bool(_series_key(order)), "weekdays": order.get("planWeekdays", (order.get("plan") or {}).get("weekdays")),
+              "recurring": bool(_series_key(order)) and not order.get("oneTime"), "oneTime": order.get("oneTime") is True, "weekdays": order.get("planWeekdays", (order.get("plan") or {}).get("weekdays")),
               "coveredBy": [captain.id for captain in captains if _covers_job(captain.to_dict(), order, config)]}
     if app:
         result.update({key: order.get(key) for key in ("pricePaise", "planVisit", "assignedBy")})

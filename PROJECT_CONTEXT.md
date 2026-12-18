@@ -164,3 +164,24 @@ files (`context/01-PROJECT-CONTEXT.md`, `02-SYSTEM-DESIGN.md`, `03-JOURNEYS.md`)
   the live triggers in the emulator).
 - Mac session (phone-install thread) separately ported the owner tools (`operations.cjs`,
   `operator.cjs`, photo-check scripts) to Python; merged here once pushed.
+
+### 18 Dec 2026 — New order from a time on the planner calendar; One-time job (Claude, Aman asked)
+- Admin planner: pointing at an empty time on a Captain's calendar shows "+ New order 7:15 AM"
+  (15-minute steps); a click opens the same Add customer pop-up, titled "New order · <day>, <time>",
+  starting as a one-time job on that day with the window from that hour. On save the job(s) go on
+  that Captain at that time (`savePayrollCustomer` `placeOn: {captainId, minute}`; extra vehicles
+  20 minutes apart; a repeating customer's later visits follow via `assign_series`). If placing
+  fails (leave, paused), the customer is still saved and the job waits in "Customers to wash".
+  Code: `planner-lane.mjs` `onSlotClick`, `payroll-admin.mjs` `customerForm(body, c, slot)`.
+- Add customer > Wash days: new "One-time job" chip. Stored as `plan.oneTime: true`; weekdays
+  become the date's weekday; washed only on `startDate` (`payroll.washes_on`), billed only in
+  that month, orders carry `oneTime: true`, planner shows "One-time" and not "Monthly job".
+  Price label becomes "Price for this wash"; the package choice offers the app's one-time price
+  from Pricing (marketplace vehicle prices / area rules) or a custom price. A new one-time job
+  must be today or later.
+- Known limit: an existing customer's phone number can't be used for a new order (one payroll
+  customer per phone); edit that customer instead.
+- Python only (Node reference not updated). Tests: `backend/firebase/payroll-one-time.test.mjs`
+  via `python-parity/run.sh` (2/2, plus payroll-month/payroll-sync 12/12), admin DOM test 18 Dec.
+- Deploy: hosting (admin) + functions `savePayrollCustomer, listPayrollBills, getPayrollDay,
+  getCaptainMonth, maintainBookings`.

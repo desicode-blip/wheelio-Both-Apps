@@ -65,6 +65,18 @@ export function packageOptions({vehicles, frequency, pricing, place}) {
   out.push({id: 'custom', name: 'Custom price', detail: 'Type any monthly price', pricePaise: null});
   return out;
 }
+/** One-time job prices (18 Dec 2026): the app's one-time wash price per vehicle, from Pricing. Pure, tested. */
+export function oneTimeOptions({vehicles, pricing, place}) {
+  const list = vehicles?.length ? vehicles : [{vehicleKind: 'hatchback', kindChoice: 'hatchback'}];
+  const kindOf = x => x.kindChoice === 'other' ? 'other' : (x.vehicleKind === 'car' ? 'sedan' : x.vehicleKind === 'scooter' ? 'bike' : x.vehicleKind);
+  const out = [];
+  if (pricing) {
+    const each = list.map(x => resolveAreaPrice(pricing.rules ?? [], place, kindOf(x), pricing.vehicleTypes?.find(t => t.kind === kindOf(x))?.basePaise));
+    if (each.every(x => Number.isInteger(x.pricePaise))) out.push({id: 'once', name: 'One-time wash', detail: 'App one-time price, from Pricing', pricePaise: each.reduce((a, x) => a + x.pricePaise, 0)});
+  }
+  out.push({id: 'custom', name: 'Custom price', detail: 'Type the price for this wash', pricePaise: null});
+  return out;
+}
 const WASH_NAMES = {wetOutside: 'Wet wash outside', dryOutside: 'Dry wash (dusting)', wetOutsideDryInside: 'Wet outside + dry inside'};
 const field = (label, input, hint) => h('label', {className: 'field'}, label, input, hint ? h('small', {}, hint) : null);
 
@@ -288,7 +300,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       const c = h('div', {className: 'job ' + status.cls + (movable ? '' : ' locked'), draggable: movable ? 'true' : 'false', dataset: {id: job.id}, tabindex: '0', role: 'button',
         title: `${job.customerName} · ${job.plate} · ${minuteLabel(at)} · ${status.label}${movable ? ' · drag to move, click for details' : ' · already started, so it stays with this Captain'}`},
         h('strong', {}, job.customerName ?? 'Customer'),
-        h('small', {}, `${minuteLabel(at)} · ${job.plate ?? ''}${job.source === 'app' ? ' · App' : ''}`),
+        h('small', {}, `${minuteLabel(at)} · ${job.plate ?? ''}${job.source === 'app' ? ' · App' : ''}${job.oneTime ? ' · One-time' : ''}`),
         h('small', {className: 'cal-status'}, movable ? status.label : '🔒 ' + status.label + ' · can’t move'));
       c.ondragstart = e => { e.stopPropagation(); plannerDragging = true; plannerDragIds = [job.id]; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', job.id); };
       c.ondragend = () => { c.classList.remove('dragging'); unzoom(); };
@@ -314,6 +326,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         h('p', {}, `Customer window ${hourLabel(job.startHour)} to ${hourLabel(job.endHour)} · ${WASH_NAMES[job.washKind] ?? job.washKind}`),
         job.source === 'app' ? h('p', {}, `App booking${job.pricePaise != null ? ' · ₹' + Math.round(job.pricePaise / 100) + ' paid' : ''}${job.planVisit ? ' · monthly plan' : ''}`) : null,
         movable ? null : h('p', {className: 'muted'}, 'The Captain has started this job, so it can no longer be moved.'),
+        job.oneTime ? h('p', {className: 'recurring-note'}, 'One-time job: washed once, on this day.') : null,
         job.recurring ? h('p', {className: 'recurring-note'}, `↻ Monthly job${job.weekdays?.length ? ' · ' + job.weekdays.map(d => DOW[d - 1]).join(', ') : ''}. Saving moves every later visit this month to the same Captain and time.`) : null,
         h('label', {}, 'Captain', who), h('label', {}, 'Time', time),
         onlyDay ? h('label', {className: 'check'}, onlyDay, h('span', {}, 'Only this day')) : null,
@@ -370,6 +383,8 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       const lane = createLane({h, col, endMinute: end * 60, canDrop: canTake(cap), fixedZoom: fixed, ids,
         jobs: mine.map(j => ({job: j, start: Math.max(BASE_MINUTE, plannedAt(j) ?? j.startHour * 60)})),
         renderCard: job => calCard(job),
+        // 18 Dec 2026 (Aman): click a time to add a customer whose order lands right there.
+        onSlotClick: minute => customerForm(body, null, {day: plannerDay, minute, captainId: cap.id, captainName: cap.name, done: () => planner(body, {quiet: true})}),
         previewMinute: hourStart => nextMinute(cap.id, hourStart / 60),
         // The dragged job's customer window, shaded on the calendar while dragging.
         want: () => { const j = day.jobs.find(x => x.id === plannerDragIds[0]); return j?.startHour != null && j?.endHour != null ? {start: j.startHour * 60, end: Math.min(j.endHour * 60, end * 60)} : null; },
@@ -518,7 +533,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         h('td', {}, c.name, h('br'), h('small', {}, c.phone)),
         h('td', {}, [c.societyName, c.tower, c.flat].filter(Boolean).join(' · ')),
         h('td', {}, c.vehicles.map(v => v.plate).join(', ')),
-        h('td', {}, WEEKDAYS.filter(([n]) => c.plan.weekdays.includes(n)).map(([, l]) => l).join(' '), h('br'), h('small', {}, `${hourLabel(c.plan.startHour)} to ${hourLabel(c.plan.endHour)}`)),
+        h('td', {}, c.plan.oneTime ? `One-time · ${shortDay(c.startDate)}` : WEEKDAYS.filter(([n]) => c.plan.weekdays.includes(n)).map(([, l]) => l).join(' '), h('br'), h('small', {}, `${hourLabel(c.plan.startHour)} to ${hourLabel(c.plan.endHour)}`)),
         h('td', {}, rupees(c.monthlyPricePaise)),
         h('td', {}, h('span', {className: 'status ' + statusClass(c.status)}, STATUS_NAMES[c.status] ?? c.status)),
         h('td', {}, h('button', {onclick: () => customerForm(body, c)}, 'Edit'))))))
@@ -529,10 +544,15 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
   // Customers, here); every package is offered as a choice and fills an editable price; Scooter
   // and "Others" vehicle types; the Customer app's parking floor and slot; required fields starred
   // and marked red. The society is what is in the box when saving (it used to keep a default).
-  function customerForm(body, c = null) {
+  // 18 Dec 2026 (Aman): `slot` = {day, minute, captainId, captainName, done} when opened by clicking a time
+  // on a Captain's calendar: the order lands on that Captain at that time. It starts as a one-time job.
+  function customerForm(body, c = null, slot = null) {
     const wrapBody = h('div', {className: 'form customer-form'});
+    const slotHour = slot ? Math.min(22, Math.floor(slot.minute / 60)) : 7;
     const v = c ?? {name: '', phone: '', societyId: '', societyName: '', tower: '', flat: '', notes: '', status: 'active',
-      vehicles: [{plate: '', vehicleKind: 'hatchback', parking: '', floor: ''}], plan: {weekdays: [1, 3, 5], startHour: 7, endHour: 10, washKind: 'wetOutside'}, monthlyPricePaise: null, startDate: todayIST()};
+      vehicles: [{plate: '', vehicleKind: 'hatchback', parking: '', floor: ''}],
+      plan: slot ? {weekdays: [isoWeekday(slot.day)], startHour: slotHour, endHour: Math.min(23, slotHour + 2), washKind: 'wetOutside', oneTime: true} : {weekdays: [1, 3, 5], startHour: 7, endHour: 10, washKind: 'wetOutside'},
+      monthlyPricePaise: null, startDate: slot?.day ?? todayIST()};
     const input = (value, attrs = {}) => h('input', {type: 'text', value: value ?? '', ...attrs});
     const name = input(v.name, {maxlength: 80, autocomplete: 'off'}), phone = input(v.phone.replace(/^\+91/, ''), {inputmode: 'tel', placeholder: '98765 43210', autocomplete: 'off'});
     let chosen = {id: v.societyId || '', name: v.societyId ? (overview.societies.find(s => s.id === v.societyId)?.name ?? v.societyName) : v.societyName,
@@ -570,7 +590,10 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     };
     v.vehicles.forEach(addVehicle);
     const days = WEEKDAYS.map(([n, l]) => h('label', {className: 'day'}, h('input', {type: 'checkbox', value: n, checked: v.plan.weekdays.includes(n)}), l));
-    const daysBox = h('fieldset', {className: 'days-box'}, h('legend', {}, 'Wash days'), h('div', {className: 'days'}, days));
+    // 18 Dec 2026 (Aman): "One-time job" instead of weekdays: washed once, on the date below, billed once.
+    const oneTime = h('input', {type: 'checkbox', checked: v.plan.oneTime === true});
+    const daysRow = h('div', {className: 'days'}, days, h('label', {className: 'day one-time', title: 'Wash once, on the date chosen below'}, oneTime, 'One-time job'));
+    const daysBox = h('fieldset', {className: 'days-box'}, h('legend', {}, 'Wash days'), daysRow);
     const hourSelect = sel => h('select', {}, Array.from({length: 20}, (_, i) => i + 4).map(x => h('option', {value: x, selected: x === sel}, hourLabel(x))));
     const start = hourSelect(v.plan.startHour), end = hourSelect(v.plan.endHour);
     const washKind = h('select', {}, [['wetOutside', 'Wet wash outside'], ['dryOutside', 'Dry wash (dusting)'], ['wetOutsideDryInside', 'Wet outside + dry inside']].map(([k, l]) => h('option', {value: k, selected: k === v.plan.washKind}, l)));
@@ -583,10 +606,12 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     price.addEventListener('input', () => { typed = true; if (packageId && packageId !== 'custom') { hint.textContent = 'Price edited. The package name is kept.'; } });
     const vehiclesNow = () => [...vehicleRows.children].map(r => r._read());
     const weekdaysNow = () => days.map(d => d.firstChild).filter(x => x.checked).map(x => +x.value);
+    let oncePricing = null;
     function suggest() {
       const list = vehiclesNow(), frequency = weekdaysNow().length;
       const place = {area: chosen.area, city: chosen.city || society.city || 'Hyderabad', ...(overview.societies.find(x => x.id === chosen.id) ?? {})};
-      const options = packageOptions({vehicles: list, frequency, pricing, place});
+      const options = oneTime.checked ? oneTimeOptions({vehicles: list, pricing: oncePricing, place}) : packageOptions({vehicles: list, frequency, pricing, place});
+      if (packageId && packageId !== 'saved' && !options.some(o => o.id === packageId)) { packageId = ''; packageName = ''; }
       picker.replaceChildren(...options.map(o => h('label', {className: 'package' + (o.id === packageId ? ' picked' : '')},
         h('input', {type: 'radio', name: 'package', value: o.id, checked: o.id === packageId}),
         h('strong', {}, o.name), h('small', {}, o.detail), h('b', {}, o.pricePaise === null ? 'Type a price' : rupees(o.pricePaise) + ' / month'))));
@@ -604,12 +629,23 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
     vehicleRows.addEventListener('change', suggest);
     daysBox.addEventListener('change', suggest);
     call('getAreaPricing', {model: 'payroll'}).then(r => { pricing = r; suggest(); }).catch(() => suggest());
+    call('getAreaPricing', {model: 'marketplace'}).then(r => { oncePricing = r; if (oneTime.checked) suggest(); }).catch(() => {});
+    const syncOnce = () => {
+      const once = oneTime.checked;
+      days.forEach(d => { d.firstChild.disabled = once; });
+      daysRow.classList.toggle('off', once);
+      startLabel.firstChild.textContent = once ? 'Date of the wash' : 'Start date';
+      priceLabel.firstChild.textContent = once ? 'Price for this wash (₹, paid in advance)' : 'Monthly price (₹, paid in advance)';
+      planHead.textContent = once ? 'One-time job' : 'Monthly plan';
+    };
+    oneTime.addEventListener('change', () => { syncOnce(); suggest(); });
     const status = h('select', {className: 'status-select'}, [['active', 'Active'], ['paused', 'Paused (travel)'], ['stopped', 'Stopped']].map(([k, l]) => h('option', {value: k, selected: k === v.status}, l)));
     const paintStatus = () => { status.dataset.status = status.value; };
     status.addEventListener('change', paintStatus); paintStatus();
     const f = (label, el, hint2, req) => { const x = field(label, el, hint2); if (req) star(x); return x; };
     const nameField = f('Name', name, null, true), phoneField = f('WhatsApp number', phone, 'Reminders and wash photos go to this number.', true);
-    const priceField = h('div', {}, f('Monthly price (₹, paid in advance)', price, null, true), hint);
+    const priceLabel = f('Monthly price (₹, paid in advance)', price, null, true), priceField = h('div', {}, priceLabel, hint);
+    const startLabel = f('Start date', startDate, null, true), planHead = h('h3', {}, 'Monthly plan');
     const formStatus = h('p', {role: 'status', 'aria-live': 'polite'});
     const save = h('button', {className: 'primary', type: 'button', onclick: async () => {
       // What is in the box is the society, even if it was typed after a pick (or filled by the browser).
@@ -622,10 +658,10 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         ...[...vehicleRows.children].flatMap(r => { const x = r._read(); return [
           {el: r._fields.plate, ok: /^[A-Z0-9]{4,15}$/.test(x.plate.toUpperCase().replace(/[\s-]/g, '')), message: 'Enter the vehicle number, like TS09EA4521.'},
           {el: r._fields.other, ok: x.kindChoice !== 'other' || x.vehicleKind.length >= 2, message: 'Type the vehicle type.'}]; }),
-        {el: days[0].firstChild, ok: weekdaysNow().length > 0, message: 'Choose at least one wash day.'},
+        {el: days[0].firstChild, ok: oneTime.checked || weekdaysNow().length > 0, message: 'Choose at least one wash day, or One-time job.'},
         {el: end, ok: +end.value > +start.value, message: 'The end time must be after the start time.'},
-        {el: price, ok: Number(price.value) >= 1 && Number(price.value) <= 100000, message: 'Pick a package or type the monthly price.'},
-        {el: startDate, ok: /^\d{4}-\d{2}-\d{2}$/.test(startDate.value), message: 'Choose the start date.'},
+        {el: price, ok: Number(price.value) >= 1 && Number(price.value) <= 100000, message: 'Pick a package or type the price.'},
+        {el: startDate, ok: /^\d{4}-\d{2}-\d{2}$/.test(startDate.value) && (!oneTime.checked || c || startDate.value >= todayIST()), message: oneTime.checked ? 'Choose today or a later date.' : 'Choose the start date.'},
       ];
       if (!checkForm(wrapBody, checks)) { const n = checks.filter(x => !x.ok).length; formStatus.className = 'error-text'; formStatus.textContent = n === 1 ? 'Fix the field marked in red.' : `Fix the ${n} fields marked in red.`; return; }
       formStatus.className = 'muted'; formStatus.textContent = 'Saving…'; save.disabled = true;
@@ -633,17 +669,22 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         area: chosen.area, city: chosen.city, pincode: /^\d{6}$/.test(chosen.pincode ?? '') ? chosen.pincode : '', ...(chosen.location ? {location: chosen.location} : {}),
         tower: tower.value, flat: flat.value, notes: notes.value, packageName: packageName.slice(0, 80),
         vehicles: list.map(x => ({plate: x.plate.toUpperCase().replace(/[\s-]/g, ''), vehicleKind: x.vehicleKind, name: x.name, floor: x.floor, parking: x.parking})),
-        plan: {weekdays: weekdaysNow(), startHour: +start.value, endHour: +end.value, washKind: washKind.value},
-        monthlyPricePaise: Math.round(Number(price.value) * 100), startDate: startDate.value, status: status.value};
+        plan: {weekdays: oneTime.checked ? [isoWeekday(startDate.value)] : weekdaysNow(), startHour: +start.value, endHour: +end.value, washKind: washKind.value, oneTime: oneTime.checked},
+        monthlyPricePaise: Math.round(Number(price.value) * 100), startDate: startDate.value, status: status.value,
+        ...(slot && startDate.value === slot.day ? {placeOn: {captainId: slot.captainId, minute: slot.minute}} : {})};
+      let saved;
       try {
-        await call('savePayrollCustomer', data);
+        saved = await call('savePayrollCustomer', data);
       } catch (e) {
         save.disabled = false; formStatus.className = 'error-text'; formStatus.textContent = e.message || 'Not saved. Try again.';
         markServerError(wrapBody, e.message, {'the name': name, 'phone|mobile': phone, 'society': society.input, 'number plate|vehicle': vehicleRows.firstChild?._fields.plate, 'price': price, 'start date': startDate, 'wash days': days[0].firstChild, 'time window': end});
         return;
       }
       closeModal();
-      message(c ? 'Customer updated.' : 'Customer added. Their jobs appear in the planner on their wash days.');
+      if (slot && data.placeOn && saved?.placeProblems?.length) message(`Customer added, but not placed on ${slot.captainName}: ${saved.placeProblems[0]} It is in Customers to wash.`, true);
+      else if (slot && data.placeOn) message(`Order added on ${slot.captainName}'s calendar at ${minuteLabel(slot.minute)}.`);
+      else message(c ? 'Customer updated.' : oneTime.checked ? 'One-time job added. It appears in the planner on its date.' : 'Customer added. Their jobs appear in the planner on their wash days.');
+      slot?.done?.();
       if (tab === 'customers' && !root.hidden && document.getElementById('payroll-body')) customers(document.getElementById('payroll-body'));
       onCustomerSaved?.();
     }}, c ? 'Save changes' : 'Add customer');
@@ -652,14 +693,16 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
       h('h3', {}, 'Where is the vehicle?'),
       h('div', {className: 'facts'}, society.el, f('Tower or building', tower), f('Flat', flat)),
       h('h3', {}, 'Vehicles'), vehicleRows, h('button', {type: 'button', onclick: () => { addVehicle(); suggest(); }}, '+ Add another vehicle'),
-      h('h3', {}, 'Monthly plan'), daysBox,
+      planHead, daysBox,
       h('div', {className: 'facts'}, f('From', start), f('To', end, 'The Captain should finish in this window. It still counts if done the same day.'), f('Wash', washKind)),
       h('h3', {}, 'Package', h('span', {className: 'req', 'aria-hidden': 'true'}, ' *')), picker,
-      h('div', {className: 'facts'}, priceField, f('Start date', startDate, null, true), f('Status', status)),
+      h('div', {className: 'facts'}, priceField, startLabel, f('Status', status)),
       f('Notes for the Captain (gate pass, key, cover)', notes),
       h('p', {className: 'muted small'}, h('span', {className: 'req'}, '*'), ' Required'),
       h('div', {className: 'actions'}, save, h('button', {type: 'button', onclick: closeModal}, 'Cancel')), formStatus);
-    openModal({title: c ? 'Edit customer' : 'Add customer', sub: 'Payroll: an offline customer whose washes are planned for your salaried Captains.', body: wrapBody, wide: true});
+    openModal({title: c ? 'Edit customer' : slot ? `New order · ${shortDay(slot.day)}, ${minuteLabel(slot.minute)}` : 'Add customer',
+      sub: slot ? `Add the customer. The order goes on ${slot.captainName}'s calendar at ${minuteLabel(slot.minute)}.` : 'Payroll: an offline customer whose washes are planned for your salaried Captains.', body: wrapBody, wide: true});
+    syncOnce();
     suggest();
   }
 

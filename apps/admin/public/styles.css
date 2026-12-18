@@ -386,3 +386,11 @@ a.button.ghost{background:white;color:var(--ink);border:1px solid var(--line);fo
 .mchip.dragging{opacity:.4}
 .recurring-note{background:#fff3d1;border-radius:8px;padding:8px 10px;color:#5c3800}
 @media(max-width:900px){.month-grid{grid-template-columns:repeat(7,minmax(70px,1fr));overflow-x:auto}}
+/* 18 Dec 2026 (Aman): click an empty time on a Captain's calendar to add an order there. */
+.timeline.clickable{cursor:copy}
+.slot-hover{position:absolute;left:54px;right:2px;border:1px dashed var(--blue);border-radius:8px;background:rgba(234,240,255,.7);z-index:1;pointer-events:none;display:flex;align-items:center;padding:0 10px}
+.slot-hover span{font-size:12px;font-weight:600;color:#0f2a80}
+/* "One-time job" next to the wash days. */
+.day.one-time{border-color:var(--blue);font-weight:600}
+.day.one-time:has(input:checked){background:#eaf0ff;outline:2px solid var(--blue);outline-offset:-2px}
+.days.off .day:not(.one-time){opacity:.45}

@@ -216,3 +216,47 @@ test('15 Dec: up to 3 Captains side by side; a dragged job zooms a column to 15 
   assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').at(-1).data, {orderId: 'j1', captainId: 'capA', plannedMinute: 450});
   portal.hide();
 });
+
+test('18 Dec: clicking a time on a Captain\'s calendar opens Add customer as a one-time order placed there', async () => {
+  const {call, calls} = fakeServer();
+  const messages = [];
+  portal = initPayroll({call, message: (t, e) => messages.push([t, !!e]), root: document.getElementById('payroll-workspace')});
+  await portal.show(); await settle();
+  const tl = document.querySelector('.captain-col[data-captain="capA"] .timeline');
+  const at = y => new dom.window.MouseEvent('mousemove', {bubbles: true, clientY: y});
+  tl.dispatchEvent(at(180));
+  assert.match(tl.querySelector('.slot-hover').textContent, /\+ New order 7:15 AM/);
+  tl.dispatchEvent(new dom.window.MouseEvent('click', {bubbles: true, clientY: 180})); await settle();
+  const modal = document.querySelector('.modal');
+  assert.match(modal.textContent, /New order · .*7:15 AM/);
+  assert.match(modal.textContent, /Anil Rao's calendar at 7:15 AM/);
+  const once = [...modal.querySelectorAll('label.day')].find(l => l.textContent === 'One-time job').querySelector('input');
+  assert.equal(once.checked, true, 'starts as a one-time job');
+  assert.ok([...modal.querySelectorAll('label.day:not(.one-time) input')].every(x => x.disabled), 'weekdays are off for a one-time job');
+  assert.match(modal.textContent, /Date of the wash/);
+  assert.match(modal.textContent, /Price for this wash/);
+  const text = (label, value) => { const el = modal.querySelector(`input[aria-label="${label}"]`) ?? [...modal.querySelectorAll('label.field')].find(l => l.textContent.startsWith(label))?.querySelector('input'); el.value = value; el.dispatchEvent(new dom.window.Event('input', {bubbles: true})); };
+  text('Name', 'Priya Shah'); text('WhatsApp number', '9876500001');
+  modal.querySelector('.place-box input').value = 'Prestige High Fields';
+  text('Vehicle number', 'TS09EA4521');
+  const pick = modal.querySelector('.package input[value="custom"]'); pick.checked = true; pick.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+  text('Price for this wash', '399');
+  [...modal.querySelectorAll('button')].find(b => b.textContent === 'Add customer').click(); await settle();
+  const sent = calls.find(c => c.name === 'savePayrollCustomer')?.data;
+  assert.ok(sent, 'saved');
+  assert.equal(sent.plan.oneTime, true);
+  assert.equal(sent.plan.startHour, 7);
+  assert.deepEqual(sent.placeOn, {captainId: 'capA', minute: 435});
+  assert.equal(sent.monthlyPricePaise, 39900);
+  assert.deepEqual(messages.at(-1), ['Order added on Anil Rao\'s calendar at 7:15 AM.', false]);
+  // Unticking One-time job brings the weekdays back.
+  await portal.addCustomer(); await settle();
+  const m2 = document.querySelector('.modal');
+  const once2 = [...m2.querySelectorAll('label.day')].find(l => l.textContent === 'One-time job').querySelector('input');
+  assert.equal(once2.checked, false);
+  once2.checked = true; once2.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+  assert.match(m2.querySelector('h3').parentElement.textContent, /One-time job/);
+  once2.checked = false; once2.dispatchEvent(new dom.window.Event('change', {bubbles: true}));
+  assert.ok([...m2.querySelectorAll('label.day:not(.one-time) input')].every(x => !x.disabled));
+  portal.hide();
+});
