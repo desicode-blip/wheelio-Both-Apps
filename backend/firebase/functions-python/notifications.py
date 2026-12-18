@@ -50,7 +50,7 @@ def order_notices(before, after):
         elif status == "cancelled" and (after.get("cancellationPolicy") or {}).get("kind") == "walletByTime" and after.get("cancellationBenefit"):
             overrides = {"body": "Open your booking to check the cancellation outcome and wallet credit."}
         add(customer, "customer", kind, title, **overrides)
-        if status in ("cancelled", "approved", "disputed"):
+        if status in ("cancelled", "approved", "disputed") and not (status == "cancelled" and after.get("operatingModel") == "payroll"):
             add(captain, "captain", status, _TITLES[status])
     refund = after.get("refundStatus")
     if before.get("refundStatus") != refund and refund in ("processed", "delayed"):
@@ -68,6 +68,67 @@ def order_notices(before, after):
         add(customer, "customer", "disputeDecision", "Your report has an update")
     for notice in notes:
         notice.setdefault("body", _BODIES.get(notice["kind"], "Open WashKrew for the latest booking details."))
+    return notes
+
+
+def _clock(minute):
+    hour, mins = divmod(int(minute), 60)
+    return f"{(hour % 12) or 12}:{mins:02d} {'AM' if hour < 12 else 'PM'}"
+
+
+def _team_job(order):
+    return order.get("operatingModel") == "payroll" or order.get("captainEmployment") == "payroll"
+
+
+def _at(order):
+    minute = order.get("plannedMinute")
+    if isinstance(minute, int) and not isinstance(minute, bool) and 0 <= minute < 1440:
+        return minute
+    hour = order.get("startHour")
+    return hour * 60 if isinstance(hour, int) and not isinstance(hour, bool) and 0 <= hour < 24 else None
+
+
+def schedule_notices(before, after, today, tomorrow):
+    """18 Dec 2026 (Aman): a payroll Captain hears (sound + notification) when a job is added
+    to their calendar, moved to another time, or taken off it. Only today's and tomorrow's
+    jobs ring, so placing a whole month of visits does not send 30 alerts."""
+    if not (_team_job(before) or _team_job(after)):
+        return []
+    was, now = before.get("captainId"), after.get("captainId")
+    status = after.get("status")
+    notes = []
+
+    def add(recipient, order, change, title, body):
+        day = order.get("day")
+        if not recipient or day not in (today, tomorrow):
+            return
+        when = "today" if day == today else "tomorrow"
+        minute = _at(order)
+        plate = order.get("plate") or ""
+        at = f" at {_clock(minute)}" if minute is not None else ""
+        notes.append({"recipientId": recipient, "role": "captain", "kind": "planChanged", "change": change, "day": day,
+                      "plannedMinute": minute, "plate": plate, "title": title,
+                      "body": body.format(plate=plate, when=when, at=at).replace("  ", " ").strip()})
+
+    if was != now:
+        if was and before.get("status") not in ("cancelled", "missed"):
+            add(was, before, "removed", "Job removed from your plan", "{plate} {when}{at} is no longer yours.")
+        if now and status not in ("cancelled", "missed", "photosReady", "approved"):
+            add(now, after, "added", "New job added to your plan", "{plate} {when}{at}.")
+        return notes
+    if not now or status in ("photosReady", "approved", "missed"):
+        return notes
+    if status == "cancelled" and before.get("status") != "cancelled":
+        # A plain cancellation already tells the Captain ("cancelled"); a payroll plan change says it here.
+        if after.get("operatingModel") == "payroll":
+            add(now, before, "removed", "Job removed from your plan", "{plate} {when}{at} was cancelled.")
+        return notes
+    if status == "cancelled":
+        return notes
+    if before.get("day") != after.get("day") or _at(before) != _at(after):
+        if before.get("day") != after.get("day"):
+            add(now, before, "removed", "Job moved off this day", "{plate} {when}{at} moved to another day.")
+        add(now, after, "moved", "Job time changed", "{plate} is now {when}{at}.")
     return notes
 
 
@@ -111,7 +172,7 @@ def push_tone(notice, prefs, now, legacy_enabled):
     if prefs.get("enabled") is False or legacy_enabled is False or notice.get("deletedAt"):
         return None
     role, kind = notice.get("role"), notice.get("kind")
-    if role == "captain" and kind == "offer":
+    if role == "captain" and kind in ("offer", "planChanged"):
         tone = prefs.get("jobAlertSound")
         return tone if tone in ("loud", "normal", "off") else "loud"
     category = notice.get("category") or _category(role, kind)

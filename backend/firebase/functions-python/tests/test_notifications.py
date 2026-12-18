@@ -9,7 +9,7 @@ import firebase_admin
 from firebase_admin import firestore, messaging
 
 from locations import document_hash
-from notifications import order_notices, push_tone, save_job_offer, send_inbox_push
+from notifications import order_notices, push_tone, save_job_offer, schedule_notices, send_inbox_push
 from test_account_actions import PROJECT, clear_firestore
 
 
@@ -30,6 +30,38 @@ class NotificationPolicyTest(unittest.TestCase):
         self.assertEqual([notice["role"] for notice in result], ["customer", "captain"])
         self.assertIn("refund coupon", result[0]["body"])
         self.assertNotIn("coupon", result[1]["body"])
+
+
+class PlanChangeNoticeTest(unittest.TestCase):
+    """18 Dec 2026 (Aman): a payroll Captain hears when their calendar changes."""
+    DAYS = ("2026-12-18", "2026-12-19")
+    JOB = {"operatingModel": "payroll", "status": "planned", "day": "2026-12-18", "plate": "TS09AB1234", "startHour": 7}
+
+    def notices(self, before, after):
+        return [(n["recipientId"], n["change"], n["body"]) for n in schedule_notices({**self.JOB, **before}, {**self.JOB, **after}, *self.DAYS)]
+
+    def test_added_moved_and_removed(self):
+        self.assertEqual(self.notices({"captainId": None}, {"captainId": "shah", "plannedMinute": 440}),
+                         [("shah", "added", "TS09AB1234 today at 7:20 AM.")])
+        self.assertEqual(self.notices({"captainId": "shah", "plannedMinute": 440}, {"captainId": "shah", "plannedMinute": 600}),
+                         [("shah", "moved", "TS09AB1234 is now today at 10:00 AM.")])
+        self.assertEqual(self.notices({"captainId": "shah", "plannedMinute": 440}, {"captainId": None, "plannedMinute": None}),
+                         [("shah", "removed", "TS09AB1234 today at 7:20 AM is no longer yours.")])
+        self.assertEqual(self.notices({"captainId": "shah"}, {"captainId": "ravi", "plannedMinute": 480}),
+                         [("shah", "removed", "TS09AB1234 today at 7:00 AM is no longer yours."), ("ravi", "added", "TS09AB1234 today at 8:00 AM.")])
+        self.assertEqual(self.notices({"captainId": "shah"}, {"captainId": "shah", "status": "cancelled"}),
+                         [("shah", "removed", "TS09AB1234 today at 7:00 AM was cancelled.")])
+
+    def test_quiet_for_far_days_other_fields_and_marketplace(self):
+        self.assertEqual(self.notices({"captainId": None, "day": "2026-12-25"}, {"captainId": "shah", "day": "2026-12-25"}), [])
+        self.assertEqual(self.notices({"captainId": "shah"}, {"captainId": "shah", "status": "onTheWay"}), [])
+        market = {"operatingModel": "marketplace"}
+        self.assertEqual(schedule_notices({**self.JOB, **market}, {**self.JOB, **market, "captainId": "x"}, *self.DAYS), [])
+        self.assertEqual(push_tone({"role": "captain", "kind": "planChanged"}, {"quietHours": True}, datetime(2026, 12, 10, 20, tzinfo=UTC), True), "loud")
+
+    def test_payroll_cancellation_is_not_announced_twice(self):
+        result = order_notices({"status": "planned"}, {**self.JOB, "status": "cancelled", "captainId": "shah"})
+        self.assertEqual([n for n in result if n["role"] == "captain"], [])
 
 
 class NotificationEmulatorTest(unittest.TestCase):

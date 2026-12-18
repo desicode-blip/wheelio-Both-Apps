@@ -84,7 +84,7 @@ test('payments due opens WhatsApp with the reminder and records a payment', asyn
   portal.hide();
 });
 
-test('10 Dec: Smart plan runs for the day, and one Captain can take a whole parking group', async () => {
+test('10 Dec: Smart plan runs for the day; 18 Dec: no group card, each order is its own card', async () => {
   const {call, calls} = fakeServer();
   const base = call;
   const wrapped = async (name, data) => name === 'getPayrollDay'
@@ -96,14 +96,12 @@ test('10 Dec: Smart plan runs for the day, and one Captain can take a whole park
   const messages = [];
   portal = initPayroll({call: wrapped, message: t => messages.push(t), root: document.getElementById('payroll-workspace')});
   await portal.show(); await settle();
-  assert.match(document.querySelector('.group-head').textContent, /PHF · B3.*2 cars/);
+  assert.equal(document.querySelector('.group-head'), null);
+  assert.equal(document.querySelectorAll('.unassigned .job').length, 2);
   [...document.querySelectorAll('button')].find(b => b.textContent.includes('Smart plan')).click(); await settle();
   assert.equal(calls.find(c => c.name === 'smartPlanPayrollDay').data.replanAll, false);
   assert.match(messages.join(' '), /Smart plan placed 2 job\(s\)\. Anil Rao: PHF B3/);
-  const who = document.querySelector('.planner-tools select');
-  who.value = 'capA'; who.dispatchEvent(new dom.window.Event('change')); await settle();
-  [...document.querySelectorAll('button')].find(b => b.textContent === 'Give to Anil').click(); await settle();
-  assert.deepEqual(calls.filter(c => c.name === 'assignPayrollJob').map(c => c.data.orderId), ['j1', 'j2']);
+  assert.equal([...document.querySelectorAll('button')].some(b => b.textContent.startsWith('Give to')), false);
   portal.hide();
 });
 

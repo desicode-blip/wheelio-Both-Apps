@@ -268,7 +268,9 @@ enum WNotifCategory { jobs, money, level, account }
 
 enum WNotifKind {
   newJob, jobTaken, ownerCancelled, ownerCancelledEarly, gatePassReady, runningLate, slotEnded, noShowPenalty, windowOpen, finishSoon, washApproved, problemReported, payoutSent, upiChanged,
-  levelUp, probation, blocked, phoneChanged, vehicleHelpAnswered, applicationReview;
+  levelUp, probation, blocked, phoneChanged, vehicleHelpAnswered, applicationReview,
+  /// 18 Dec 2026 (Aman): a job was added to, moved on, or taken off a payroll Captain's plan.
+  planChanged;
 
   WNotifCategory get category => switch (this) {
         washApproved || problemReported || payoutSent || upiChanged => WNotifCategory.money,
@@ -292,6 +294,7 @@ enum WNotifKind {
         levelUp => WIcon.star,
         probation => WIcon.calendar,
         applicationReview => WIcon.idCard,
+        planChanged => WIcon.calendar,
       };
 
   Tone get tone => switch (this) {
@@ -303,8 +306,11 @@ enum WNotifKind {
 }
 
 class WNotif {
-  WNotif({required this.id, required this.kind, required this.date, this.jobId, this.payoutId, this.plate = '', this.amount = 0, this.read = false, this.reviewTitle, this.reviewBody});
+  WNotif({required this.id, required this.kind, required this.date, this.jobId, this.payoutId, this.plate = '', this.amount = 0, this.read = false, this.reviewTitle, this.reviewBody, this.change, this.day, this.minute});
   final String? reviewTitle, reviewBody;
+  /// planChanged: 'added', 'moved' or 'removed', the job's day and planned minute.
+  final String? change, day;
+  final int? minute;
   final String id;
   final WNotifKind kind;
   final DateTime date;
@@ -921,11 +927,28 @@ class CaptainStore extends ChangeNotifier {
 
   // MARK: Notification copy (English · Hindi · Telugu)
 
+  String _planChangeBody(WNotif n) {
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    final when = n.day == null || n.day == today ? t('today', 'आज', 'ఈరోజు') : t('tomorrow', 'कल', 'రేపు');
+    final m = n.minute;
+    final at = m == null ? '' : ' ${(m ~/ 60) % 12 == 0 ? 12 : (m ~/ 60) % 12}:${(m % 60).toString().padLeft(2, '0')} ${m < 720 ? 'AM' : 'PM'}';
+    return switch (n.change) {
+      'added' => '${n.plate} · $when$at',
+      'removed' => t('${n.plate} · $when$at is no longer yours', '${n.plate} · $when$at अब आपका नहीं है', '${n.plate} · $when$at ఇక మీది కాదు'),
+      _ => t('${n.plate} is now $when$at', '${n.plate} अब $when$at', '${n.plate} ఇప్పుడు $when$at'),
+    };
+  }
+
   String title(WNotif n) {
     if(n.kind==WNotifKind.applicationReview&&n.reviewTitle!=null)return n.reviewTitle!;
     final rs = Fmt.rupees(n.amount);
     return switch (n.kind) {
       WNotifKind.applicationReview => 'Your Captain application has an update',
+      WNotifKind.planChanged => switch (n.change) {
+        'added' => t('New job added to your plan', 'आपके प्लान में नया काम', 'మీ ప్లాన్‌లో కొత్త పని'),
+        'removed' => t('Job removed from your plan', 'आपके प्लान से काम हटाया गया', 'మీ ప్లాన్ నుండి పని తీసేశాం'),
+        _ => t('Job time changed', 'काम का समय बदला', 'పని సమయం మారింది'),
+      },
       WNotifKind.newJob => t('New job: $rs', 'नया काम: $rs', 'కొత్త పని: $rs'),
       WNotifKind.jobTaken => t('Job went to someone else', 'काम किसी और को मिल गया', 'పని వేరొకరికి వెళ్ళింది'),
       WNotifKind.ownerCancelled || WNotifKind.ownerCancelledEarly => t('Owner cancelled ${n.plate}', 'मालिक ने ${n.plate} रद्द किया', 'యజమాని ${n.plate} రద్దు చేశారు'),
@@ -952,6 +975,7 @@ class CaptainStore extends ChangeNotifier {
     final rs = Fmt.rupees(n.amount);
     return switch (n.kind) {
       WNotifKind.applicationReview => 'Open your application for the latest review.',
+      WNotifKind.planChanged => _planChangeBody(n),
       WNotifKind.newJob => '${n.plate} · ${t('Tap to see', 'देखने के लिए दबाएं', 'చూడటానికి నొక్కండి')}',
       WNotifKind.jobTaken => t('Keep the app open. Next job comes soon.', 'ऐप खुला रखें। अगला काम जल्दी आएगा।', 'యాప్ తెరిచి ఉంచండి. తదుపరి పని త్వరలో వస్తుంది.'),
       WNotifKind.ownerCancelled => t('You get ₹[CANCELLATION FEE] for the trip.', 'सफ़र के ₹[CANCELLATION FEE] मिलेंगे।', 'ప్రయాణానికి ₹[CANCELLATION FEE] వస్తుంది.'),
@@ -1010,14 +1034,14 @@ class CaptainStore extends ChangeNotifier {
     final kind=n.kind;
     // 3 Dec: approval shows as the full congratulation pop-up instead of a banner.
     if (kind == WNotifKind.applicationReview && signedUp && Device.appIsActive) return;
-    final ringsAnyway = kind == WNotifKind.newJob && online;
+    final ringsAnyway = (kind == WNotifKind.newJob && online) || kind == WNotifKind.planChanged;
     if (!notificationsOn) return;
     if (!ringsAnyway && kind.category != WNotifCategory.account && notifPrefs.off.contains(kind.category)) return;
     if (!ringsAnyway && notifPrefs.isMuted) return;
     final silent = !ringsAnyway && (!notifPrefs.soundOn || (notifPrefs.quietHours && WNotifPrefs.inQuietHours));
     if (Device.appIsActive) {
       liveBanner = n;
-      if (!silent) Device.ding();
+      if (kind == WNotifKind.planChanged) { Device.chime(); } else if (!silent) { Device.ding(); }
       Device.buzz(true);
       notifyListeners();
     } else if (systemPermission != Permission.denied) {
@@ -1640,7 +1664,10 @@ class CaptainStore extends ChangeNotifier {
       area: o['area'] as String? ?? '',
       windows: [for (final w in o['requestedWindows'] as List? ?? o['windows'] as List? ?? []) _window((w['startHour'] as num).toInt(), (w['endHour'] as num).toInt())],
       flexible: o['anyTime'] == true,
-      day: day < 0 ? 0 : day,
+      // 18 Dec 2026 (Aman): an earlier day's job no longer shows in Today's plan (it showed
+      // finished and never-started jobs from past days as today's). Only a job the Captain has
+      // already started and not finished stays on today, so it can be completed.
+      day: day >= 0 ? day : (status != JobStatus.done && o['status'] != 'cancelled' && (o['status'] == 'washing' || o['arrivedAt'] != null)) ? 0 : -1,
       typedAddress: o['manualAddress'] == true,
       pincode: o['pincode'] as String? ?? '',
       cancelled: o['status'] == 'cancelled',
@@ -1652,7 +1679,10 @@ class CaptainStore extends ChangeNotifier {
 
   void _rebuildQueue() {
     final orders = jobRoute(liveOrders.values.toList(), liveCaptain['position']);
-    final active = orders.where((o) => ['onTheWay', 'washing'].contains(o['status']) && (_opened(o) || !(_date(o['slotStart'])?.isAfter(DateTime.now()) ?? false))).firstOrNull;
+    // 18 Dec 2026: a job from an earlier day that was never started is not the current job.
+    final today0 = startOfDay(DateTime.now());
+    bool stale(Map<String, dynamic> o) => o['status'] != 'washing' && o['arrivedAt'] == null && (_date(o['slotEnd'])?.isBefore(today0) ?? false);
+    final active = orders.where((o) => ['onTheWay', 'washing'].contains(o['status']) && !stale(o) && (_opened(o) || !(_date(o['slotStart'])?.isAfter(DateTime.now()) ?? false))).firstOrNull;
     queue = [
       for (final o in orders)
         _orderJob(
@@ -1722,6 +1752,7 @@ class CaptainStore extends ChangeNotifier {
       'levelUp'=>WNotifKind.levelUp,
       'probation'=>WNotifKind.probation,
       'blocked'=>WNotifKind.blocked,
+      'planChanged'=>WNotifKind.planChanged,
       _ => WNotifKind.newJob,
     };
     return WNotif(
@@ -1730,11 +1761,12 @@ class CaptainStore extends ChangeNotifier {
       date: _date(d['createdAt']) ?? DateTime.now(),
       jobId: d['orderId'] as String?,
       payoutId: d['payoutId'] as String?,
-      plate: Fmt.plate(o?['plate'] as String? ?? ''),
+      plate: Fmt.plate(o?['plate'] as String? ?? d['plate'] as String? ?? ''),
       amount: (d['amount'] as num? ?? o?['captainPayPaise'] as num? ?? 0) / 100,
       read: d['read'] == true,
       reviewTitle: d['kind']=='applicationReview'?d['title'] as String?:null,
       reviewBody: d['kind']=='applicationReview'?d['body'] as String?:null,
+      change: d['change'] as String?, day: d['day'] as String?, minute: (d['plannedMinute'] as num?)?.toInt(),
     );
   }
 
@@ -2088,6 +2120,8 @@ String? openWNotif(WNotif n, CaptainStore store, WRouterC router) {
     case WNotifKind.phoneChanged || WNotifKind.upiChanged:
       router.home();
       router.tab = 3;
+    case WNotifKind.planChanged:
+      router.home();
     case WNotifKind.applicationReview:
       if(store.kycStatus=='changesRequested') {router.go(N.steps);} else {router.home();}
   }

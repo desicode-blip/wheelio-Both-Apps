@@ -185,3 +185,21 @@ files (`context/01-PROJECT-CONTEXT.md`, `02-SYSTEM-DESIGN.md`, `03-JOURNEYS.md`)
   via `python-parity/run.sh` (2/2, plus payroll-month/payroll-sync 12/12), admin DOM test 18 Dec.
 - Deploy: hosting (admin) + functions `savePayrollCustomer, listPayrollBills, getPayrollDay,
   getCaptainMonth, maintainBookings`.
+
+### 18 Dec 2026 — Planner list cleanup, Captain plan-change alerts, Today's plan fix (Claude, Aman asked)
+- Admin planner "Customers to wash": the society group card ("Prestige High Fields · 3 cars · Give to …")
+  is removed; each order is its own card (`payroll-admin.mjs`).
+- "One car made two orders" checked on live data: no duplicate. The new customer (one car) has one order
+  per wash day; the other cards were two older test customers whose plan includes that weekday.
+- Captain app showed 6 jobs "today" while admin showed none: the app clamped every earlier day's job to
+  today (`_orderJob` `day < 0 ? 0`), so finished and never-started past jobs appeared in Today's plan.
+  Now a past job stays on today only if started (arrived/washing) and unfinished; a never-started past job
+  is not the current job either.
+- Plan-change alerts: `notifications.schedule_notices` (called from `notifyBookingUpdate`) writes a
+  `planChanged` inbox notice (change added/moved/removed, day, plannedMinute, plate) when a payroll job
+  for today or tomorrow is given to, moved on, or taken off a Captain. Push uses the loud job tone
+  (`push_tone`, ignores quiet hours like offers). Payroll cancellations no longer also send the generic
+  "Booking cancelled" to the Captain. Captain app: `WNotifKind.planChanged` with localized copy, plays the
+  job tone once (`Device.chime`) and shows the banner in the app; tap opens Home.
+- Captain 1.0.15 (20). Tests: `tests/test_notifications.py` PlanChangeNoticeTest, admin DOM test.
+- Deploy: hosting (admin) + functions `notifyBookingUpdate, sendInboxPush`.

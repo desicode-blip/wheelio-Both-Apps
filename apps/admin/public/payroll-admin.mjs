@@ -332,28 +332,14 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         onlyDay ? h('label', {className: 'check'}, onlyDay, h('span', {}, 'Only this day')) : null,
         h('div', {className: 'actions'}, h('button', {type: 'button', onclick: closeModal}, 'Close'), save))});
     };
-    // Left side: customers still to plan, grouped by place so a whole basement can be dragged at once.
-    const open = day.jobs.filter(j => !j.captainId && j.status !== 'missed');
-    const groups = new Map();
-    for (const j of open.sort((a, b) => a.startHour - b.startHour)) {
-      const k = `${j.societyName}${j.level ? ' · ' + j.level : ''}`;
-      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(j);
-    }
-    const target = plannerCaptain ? day.captains.find(c => c.id === plannerCaptain) : null;
+    // Left side: customers still to plan, earliest customer window first.
+    // 18 Dec 2026 (Aman): the society group card ("Prestige High Fields · 3 cars · Give to …") was
+    // removed; each order is its own card and is dragged or assigned on its own.
+    const open = day.jobs.filter(j => !j.captainId && j.status !== 'missed').sort((a, b) => a.startHour - b.startHour);
     const unassigned = h('div', {className: 'unassigned'}, h('h3', {}, `Customers to wash (${open.length})`),
       h('small', {className: 'muted drop-hint'}, 'Drop here to unassign. An app booking dropped here is offered to marketplace Captains.'),
       open.length ? null : h('p', {className: 'muted'}, 'Everyone is planned.'),
-      [...groups].map(([name, jobs]) => {
-        const movable = jobs.filter(j => !j.arrivedAt);
-        const head = h('div', {className: 'group-head', draggable: 'true', title: 'Drag the whole group'},
-          h('strong', {}, name), h('small', {}, `${jobs.length} car${jobs.length === 1 ? '' : 's'}`),
-          target && canTake(target) ? h('button', {className: 'small', onclick: async () => {
-            await planMany(movable.map(j => [j, target.id, nextMinute(target.id, j.startHour)]));
-          }}, `Give to ${target.name.split(' ')[0]}`) : null);
-        head.ondragstart = e => { plannerDragging = true; plannerDragIds = movable.map(j => j.id); e.dataTransfer.setData('text/plain', movable.map(j => j.id).join(',')); };
-        head.ondragend = unzoom;
-        return h('div', {className: 'group'}, head, jobs.map(card));
-      }));
+      open.map(card));
     drop(unassigned, null, null);
     const shown = plannerShown.map(id => day.captains.find(c => c.id === id)).filter(Boolean);
     const columns = shown.map(cap => {
@@ -500,7 +486,7 @@ export function initPayroll({call, message, root, onCustomerSaved}) {
         h('button', {className: 'primary', onclick: () => smart(false), title: 'Groups jobs by society and parking level (deepest basement first) so each Captain walks less'}, '✨ Smart plan'),
         h('button', {onclick: () => smart(true)}, plannerCaptain ? 'Re-plan this Captain' : 'Re-plan everyone'),
         h('button', {onclick: () => planner(body), title: 'Load the latest from the Captain app'}, '↻ Refresh')),
-      h('p', {className: 'muted'}, (plannerCaptain ? `Drag customers, or a whole group, onto ${target?.name ?? 'this Captain'}'s day.` : 'Drag customers onto a Captain. Smart plan groups each basement level together.') + ' The Captain app shows the same order and times. This page updates every 30 seconds.'),
+      h('p', {className: 'muted'}, (plannerCaptain ? `Drag customers onto ${day.captains.find(c => c.id === plannerCaptain)?.name ?? 'this Captain'}'s day.` : 'Drag customers onto a Captain. Smart plan groups each basement level together.') + ' The Captain app shows the same order and times. This page updates every 30 seconds.'),
       day.captains.length ? null : h('p', {className: 'notice'}, 'No payroll Captains yet. Add one with + Add Captain (choose Payroll).'),
       h('div', {className: 'planner'}, unassigned, plannerMonth && day.captains.some(c => c.id === plannerMonth.captainId) ? monthPane() : h('div', {className: 'calendars', style: `--cols:${Math.max(1, columns.length)}`}, columns)));
     for (const col of columns) col._restore?.();

@@ -5,7 +5,7 @@ import logging
 import os
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import firebase_admin
 from firebase_admin import auth as admin_auth, firestore
@@ -35,7 +35,7 @@ from deletion_intake import request_deletion
 from dispatch import claim_job, dispatch, refresh_captain_offers, reject_job, signal
 from evidence import PrivatePhotoChecks, StorageEvidence
 from locations import DomainError, area_policy, check_service_address, match_service_location, operations_config, phone_actor
-from notifications import order_notices, save_job_offer, save_notice, send_inbox_push
+from notifications import order_notices, save_job_offer, save_notice, schedule_notices, send_inbox_push
 from payment_capture import capture_provider_event, check_payment, payment_failed_notice
 from photo_workflows import VertexVehiclePhotos, begin_identity, check_wash_photos, identify_vehicle, verify_identity
 from places import GooglePlaces, search_places, select_place
@@ -54,6 +54,7 @@ _TEST_KEYS = (SecretParam("RAZORPAY_TEST_KEY_ID"), SecretParam("RAZORPAY_TEST_KE
 _LIVE_KEYS = (SecretParam("RAZORPAY_KEY_ID"), SecretParam("RAZORPAY_KEY_SECRET"))
 _WASHKREW_KEYS = (SecretParam("WASHKREW_RAZORPAY_LIVE_KEY_ID"), SecretParam("WASHKREW_RAZORPAY_LIVE_KEY_SECRET"))
 _PAYMENT_SECRETS = [*_TEST_KEYS, *_LIVE_KEYS, *_WASHKREW_KEYS]
+_IST_ZONE = timezone(timedelta(hours=5, minutes=30))
 _TEST_WEBHOOK = SecretParam("RAZORPAY_WEBHOOK_SECRET")
 _LIVE_WEBHOOK = SecretParam("RAZORPAY_LIVE_WEBHOOK_SECRET")
 _WASHKREW_WEBHOOK = SecretParam("WASHKREW_RAZORPAY_LIVE_WEBHOOK_SECRET")
@@ -841,8 +842,11 @@ def accountDeletionRequest(request: https_fn.Request):
 @firestore_fn.on_document_updated(document="orders/{orderId}")
 def notifyBookingUpdate(event):
     db = firestore.client()
-    for notice in order_notices(event.data.before.to_dict(), event.data.after.to_dict()):
-        key = f"{event.id}:{notice['recipientId']}:{notice['role']}:{notice['kind']}"
+    before, after = event.data.before.to_dict(), event.data.after.to_dict()
+    today = datetime.now(_IST_ZONE).date()
+    days = (today.isoformat(), (today + timedelta(days=1)).isoformat())
+    for notice in order_notices(before, after) + schedule_notices(before, after, *days):
+        key = f"{event.id}:{notice['recipientId']}:{notice['role']}:{notice['kind']}:{notice.get('change', '')}"
         save_notice(db, key, {**notice, "orderId": event.params["orderId"]})
 
 

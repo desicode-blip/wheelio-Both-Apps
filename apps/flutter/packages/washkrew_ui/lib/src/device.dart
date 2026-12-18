@@ -66,6 +66,30 @@ class Device {
     }
   }
 
+  /// 18 Dec 2026 (Aman): the job tone once, for a change to the Captain's plan
+  /// (a job added, moved or removed) while the app is open.
+  static void chime() {
+    HapticFeedback.heavyImpact();
+    if (kIsWeb) {
+      impl.ding();
+      return;
+    }
+    if (_ring != null) return;
+    try {
+      final player = AudioPlayer()..audioCache = AudioCache(prefix: '');
+      player.onPlayerComplete.first.then((_) => player.dispose());
+      player.setAudioContext(AudioContext(
+        iOS: AudioContextIOS(category: AVAudioSessionCategory.playback, options: const {AVAudioSessionOptions.duckOthers}),
+        android: const AudioContextAndroid(contentType: AndroidContentType.sonification, usageType: AndroidUsageType.notificationRingtone, audioFocus: AndroidAudioFocus.gainTransientMayDuck),
+      )).then((_) => player.play(AssetSource('packages/washkrew_ui/lib/sounds/job_alert.wav'), volume: 1.0)).catchError((Object _) {
+        player.dispose();
+        SystemSound.play(SystemSoundType.alert);
+      });
+    } catch (_) {
+      SystemSound.play(SystemSoundType.alert);
+    }
+  }
+
   /// 3 Dec 2026 (Aman): a short, happy chime for good news (Captain approved).
   static void celebrate() {
     HapticFeedback.mediumImpact();
